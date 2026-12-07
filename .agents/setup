@@ -3,10 +3,10 @@ set -euo pipefail
 
 amp_orbs_revision="fcb5e318e59d6374081a45bc7769acf01cee0dd2"
 common_setup_url="https://raw.githubusercontent.com/iainh/amp-orbs/${amp_orbs_revision}/orb-setup"
-zig_version="0.17.0"
+zig_version="0.17.1"
 zig_archive="zig-x86_64-linux-${zig_version}.tar.xz"
 zig_url="https://ziglang.org/download/${zig_version}/${zig_archive}"
-zig_sha256="1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026"
+zig_sha256="3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a"
 zig_install_dir="$HOME/.local/share/zig/${zig_version}"
 
 temporary_directory="$(mktemp -d)"

@@ -1,7 +1,7 @@
 .{
     .name = .zigonaut,
     .version = "0.13.0",
-    .minimum_zig_version = "0.17.0",
+    .minimum_zig_version = "0.17.1",
     .fingerprint = 0xdfc39dc8b860abe1,
     .dependencies = .{
         .ghostty = .{
