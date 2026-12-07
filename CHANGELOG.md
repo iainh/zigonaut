@@ -2,6 +2,12 @@
 
 All notable changes to Zigonaut will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- Updated source builds to Zig 0.17.1.
+
 ## [0.13.0] - 2026-11-22
 
 ### Added
