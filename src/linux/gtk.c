@@ -1357,6 +1357,49 @@ static void about(GSimpleAction *action, GVariant *parameter, gpointer data) {
         NULL);
 }
 
+/* AdwTabBar has no window handle, so its empty strip cannot move the window.
+ * Children such as buttons claim their own presses; a press on a tab is left
+ * to the tab bar, which reorders or detaches the tab. */
+static gboolean header_press_on_tab(GtkGesture *gesture, double x, double y) {
+    GtkWidget *header = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
+    GtkWidget *target = gtk_widget_pick(header, x, y, GTK_PICK_DEFAULT);
+    GType tab = g_type_from_name("AdwTab");
+    return target && tab && gtk_widget_get_ancestor(target, tab);
+}
+
+static void header_drag_begin(GtkGestureDrag *gesture, double x, double y, gpointer data) {
+    (void)data;
+    if (header_press_on_tab(GTK_GESTURE(gesture), x, y))
+        gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_DENIED);
+}
+
+static void header_drag_update(GtkGestureDrag *gesture, double dx, double dy, gpointer data) {
+    (void)data;
+    GtkWidget *header = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
+    if (!gtk_drag_check_threshold(header, 0, 0, (int)dx, (int)dy)) return;
+    gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+    double x, y, surface_x, surface_y;
+    gtk_gesture_drag_get_start_point(gesture, &x, &y);
+    GtkNative *native = gtk_widget_get_native(header);
+    graphene_point_t point;
+    if (!gtk_widget_compute_point(header, GTK_WIDGET(native), &GRAPHENE_POINT_INIT(x, y), &point)) return;
+    gtk_native_get_surface_transform(native, &surface_x, &surface_y);
+    gdk_toplevel_begin_move(GDK_TOPLEVEL(gtk_native_get_surface(native)),
+        gtk_gesture_get_device(GTK_GESTURE(gesture)),
+        gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture)),
+        point.x + surface_x, point.y + surface_y,
+        gtk_event_controller_get_current_event_time(GTK_EVENT_CONTROLLER(gesture)));
+    gtk_event_controller_reset(GTK_EVENT_CONTROLLER(gesture));
+}
+
+static void header_pressed(GtkGestureClick *gesture, int n_press, double x, double y, gpointer data) {
+    (void)data;
+    if (n_press != 2 || header_press_on_tab(GTK_GESTURE(gesture), x, y)) return;
+    gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+    gtk_widget_activate_action(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture)),
+        "window.toggle-maximized", NULL);
+}
+
 static Window *new_window(GtkApplication *app) {
     Window *window = g_new0(Window, 1);
     window->window = GTK_WINDOW(adw_application_window_new(app));
@@ -1400,11 +1443,21 @@ static Window *new_window(GtkApplication *app) {
     gtk_event_controller_set_propagation_phase(pane_keys, GTK_PHASE_CAPTURE);
     g_signal_connect(pane_keys, "event", G_CALLBACK(pane_shortcut), window);
     gtk_widget_add_controller(GTK_WIDGET(window->window), pane_keys);
-    /* Keep tab DND outside a GtkWindowHandle: on GTK 4.8, denying the tab
-     * reorder gesture to begin DND otherwise also starts a window move. */
+    /* Not a GtkWindowHandle: when the tab reorder gesture is denied to begin
+     * DND, a handle would also start a window move. The header's own drag
+     * gesture skips tabs instead. */
     GtkWidget *header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     gtk_widget_add_css_class(header, "titlebar");
     gtk_widget_add_css_class(header, "toolbar");
+    GtkGesture *header_drag = gtk_gesture_drag_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(header_drag), GDK_BUTTON_PRIMARY);
+    g_signal_connect(header_drag, "drag-begin", G_CALLBACK(header_drag_begin), NULL);
+    g_signal_connect(header_drag, "drag-update", G_CALLBACK(header_drag_update), NULL);
+    gtk_widget_add_controller(header, GTK_EVENT_CONTROLLER(header_drag));
+    GtkGesture *header_click = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(header_click), GDK_BUTTON_PRIMARY);
+    g_signal_connect(header_click, "pressed", G_CALLBACK(header_pressed), NULL);
+    gtk_widget_add_controller(header, GTK_EVENT_CONTROLLER(header_click));
     gtk_box_append(GTK_BOX(header), gtk_window_controls_new(GTK_PACK_START));
     GtkWidget *bar = GTK_WIDGET(adw_tab_bar_new());
     adw_tab_bar_set_view(ADW_TAB_BAR(bar), window->tabs);
@@ -1421,9 +1474,6 @@ static Window *new_window(GtkApplication *app) {
     gtk_widget_set_tooltip_text(split, "Split right (Ctrl+Shift+O)");
     gtk_actionable_set_action_name(GTK_ACTIONABLE(split), "win.split-right");
     gtk_box_append(GTK_BOX(header), split);
-    GtkWidget *handle = gtk_window_handle_new();
-    gtk_widget_set_size_request(handle, 48, -1);
-    gtk_box_append(GTK_BOX(header), handle);
     GMenu *menu = g_menu_new();
     g_menu_append(menu, "New Tab", "win.new-tab");
     g_menu_append(menu, "Move Tab to New Window", "win.move-tab");
