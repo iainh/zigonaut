@@ -25,6 +25,7 @@ const Capture = struct {
     background_spans: usize = 0,
     background_columns: usize = 0,
     extending_rows: u32 = 0,
+    default_columns: usize = 0,
     scroll_offset: f32 = 0,
     bells: usize = 0,
     progress: ?[3]u8 = null, // active, state, value
@@ -77,7 +78,8 @@ export fn zgtk_begin_frame(host: ?*anyopaque, background: u32, scroll_offset: f3
     capture(host).images = 0;
     capture(host).underlined = 0;
 }
-export fn zgtk_draw_background(host: ?*anyopaque, _: u16, y: u16, columns: u16, _: u32, extends: bool) void {
+export fn zgtk_draw_background(host: ?*anyopaque, _: u16, y: u16, columns: u16, background: u32, extends: bool) void {
+    if (background & c.ZGTK_DEFAULT_BACKGROUND != 0 and y == 0) capture(host).default_columns += columns;
     if (extends and y < 32) capture(host).extending_rows |= @as(u32, 1) << @intCast(y);
     capture(host).background_spans += 1;
     capture(host).background_columns += columns;
@@ -736,6 +738,18 @@ test "Linux command output copy is explicit, pane-local and never reuses an empt
     try feed(core, "\x1b]133;B\x07true\x1b]133;C\x07\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ ");
     try std.testing.expect(!c.zgtk_copy_last_command(core));
     try std.testing.expectEqualStrings("café 界\nsecond", state.clipboard.written());
+}
+
+test "GTK background spans mark only the default background for opacity" {
+    var state = Capture{};
+    defer state.deinit();
+    const core = c.zgtk_create(&state) orelse return error.InitFailed;
+    defer c.zgtk_destroy(core);
+    try std.testing.expect(c.zgtk_resize(core, 10, 3, 8, 16));
+    // Three explicitly blue cells, one of them in the default colour's place, then defaults.
+    try feed(core, "\x1b[44mab\x1b[48;2;12;12;12mc\x1b[0mdef");
+    try std.testing.expect(c.zgtk_render(core));
+    try std.testing.expectEqual(@as(usize, 7), state.default_columns);
 }
 
 test "GTK padding extension skips prompt rows and rows with default backgrounds" {

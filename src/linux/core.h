@@ -127,7 +127,10 @@ void zgtk_progress(void *host, bool active, uint8_t state, uint8_t value);
 void zgtk_notify(void *host, const char *title, size_t title_length, const char *body, size_t body_length);
 void zgtk_begin_frame(void *host, uint32_t background, float scroll_offset, bool clear);
 bool zgtk_shift_scene(void *host, int32_t delta, uint16_t columns, uint32_t rows);
-/* extends: the row may carry its colours into the top or bottom padding. */
+/* Set in a background colour drawn with the theme's default background. */
+#define ZGTK_DEFAULT_BACKGROUND 0x1000000u
+/* extends: the row may carry its colours into the top or bottom padding.
+ * background may include ZGTK_DEFAULT_BACKGROUND. */
 void zgtk_draw_background(void *host, uint16_t x, uint16_t y, uint16_t columns, uint32_t background, bool extends);
 void zgtk_draw_cell(void *host, uint16_t x, uint16_t y, uint8_t columns,
                     const char *text, size_t length, uint32_t foreground,

@@ -331,7 +331,8 @@ Plasma's; reports expire after 15 seconds without an update, as on macOS.
 
 This is an initial frontend, not feature parity with Windows or macOS. It does
 not yet include a screen-reader text interface.
-Settings cover the supported Linux subset, not Windows backdrop materials.
+Settings cover the supported Linux subset, not Windows backdrop materials
+(Mica and Acrylic blur).
 **Settings > Appearance** chooses regular and bold font weights and can override
 the theme's foreground, background, cursor and 16 ANSI colours; each override
 has a reset button that returns it to the theme colour. Horizontal and vertical
@@ -344,6 +345,10 @@ prompts and rows with default-coloured cells; **Always extend** does not.
 **Tint each pane's background** (on by default, as on Windows) gives every new
 pane a slightly different background hue, chosen away from the hues of panes
 already open; turning it off restores the theme background everywhere.
+**Background opacity** lets the desktop show through the terminal's default
+background, while the header stays solid. As on Windows, cells with their own
+background colour stay opaque unless **Transparent cell colours** is on; text
+is always drawn opaque. The compositor must support translucent windows.
 Kitty images use the shared supported subset: in-memory RGBA and PNG transport,
 source crops, scaling and Unicode placeholders. Images composite above text and
 below the cursor, clipped to each pane's terminal grid; raw RGB-format images
