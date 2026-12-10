@@ -29,6 +29,7 @@ static const Field fields[] = {
     FIELD("rows", "Initial rows (new windows)", rows, 5, 200, NULL),
     FIELD("terminalClipboardWrites", "Allow terminal clipboard writes", clipboard, 0, 1, NULL),
     FIELD("clipboardLimit", "Clipboard write limit (bytes)", clipboard_limit, 1, 16777216, NULL),
+    FIELD("commandNotifications", "Notify when long commands finish", command_notifications, 0, 1, NULL),
 };
 
 void settings_defaults(Settings *s) {
