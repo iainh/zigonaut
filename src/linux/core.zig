@@ -519,6 +519,23 @@ export fn zgtk_select(core: *Core, x: u16, y: u16, begin: bool, unit: u8, rectan
     return true;
 }
 
+/// The CSS cursor name for the OSC 22 shape the terminal requested. Every
+/// libghostty shape name is a CSS name with underscores for hyphens.
+export fn zgtk_mouse_shape(core: *Core) [*:0]const u8 {
+    switch (core.terminal.mouse_shape) {
+        inline else => |shape| {
+            const name = comptime blk: {
+                var buffer: [@tagName(shape).len:0]u8 = undefined;
+                _ = std.mem.replace(u8, @tagName(shape), "_", "-", &buffer);
+                buffer[buffer.len] = 0;
+                const final = buffer;
+                break :blk &final;
+            };
+            return name;
+        },
+    }
+}
+
 export fn zgtk_has_selection(core: *Core) bool {
     return core.terminal.hasSelection();
 }

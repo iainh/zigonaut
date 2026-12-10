@@ -253,6 +253,7 @@ their original pane and are released when focus or layout visibility changes.
 Hold `Ctrl` over an allowed OSC 8 or detected URI to underline it and show its
 target; `Ctrl`-click opens it through the desktop's native URI handler. `Shift`
 also overrides link activation. Links use the shared supported-scheme policy.
+Programs can change the pointer shape with OSC 22, including while it is still.
 
 Zigonaut automatically loads its bundled integration for Bash 4.4+, Zsh and
 fish 2.7+. It emits prompt/command boundaries (OSC 133) and working-directory

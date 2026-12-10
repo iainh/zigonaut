@@ -345,6 +345,8 @@ static gboolean read_output(gint fd, GIOCondition condition, gpointer data) {
             break;
         } else { ended = TRUE; break; } /* Linux PTYs return EIO at EOF. */
     }
+    /* OSC 22 may change the pointer while it is still; a link keeps its own. */
+    if (!tab->hover_present) gtk_widget_set_cursor_from_name(tab->area, zgtk_mouse_shape(tab->core));
     gtk_widget_queue_draw(tab->area);
     schedule_search(tab);
     if (!ended) return G_SOURCE_CONTINUE;
@@ -805,7 +807,7 @@ static void clear_hover(Tab *tab) {
     zgtk_clear_hover(tab->core);
     if (!tab->hover_present) return;
     tab->hover_present = FALSE;
-    gtk_widget_set_cursor_from_name(tab->area, "text");
+    gtk_widget_set_cursor_from_name(tab->area, zgtk_mouse_shape(tab->core));
     gtk_widget_set_tooltip_text(tab->area, NULL);
     gtk_widget_queue_draw(tab->area);
 }

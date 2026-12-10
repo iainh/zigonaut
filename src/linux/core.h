@@ -25,6 +25,8 @@ bool zgtk_paste(TerminalCore *core, const char *text, size_t length);
 void zgtk_scroll(TerminalCore *core, int lines);
 bool zgtk_scroll_fractional(TerminalCore *core, double rows);
 bool zgtk_mouse_tracking(TerminalCore *core);
+/* Static CSS cursor name for the shape requested with OSC 22, "text" by default. */
+const char *zgtk_mouse_shape(TerminalCore *core);
 void zgtk_focus(TerminalCore *core, bool focused);
 /* action: press=0, release=1, motion=2. button: none=0, left/middle/right=1..3,
  * wheels up/down/left/right=4..7. True consumes the event, even in modes
