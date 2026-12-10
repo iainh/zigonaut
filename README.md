@@ -221,7 +221,10 @@ are loaded at startup, not watched, and concurrent instances use last-save-wins.
 Windows JSON and macOS preferences are separate and are not imported.
 
 Split the focused pane right with the header's split button, or right/down from
-the main menu's **Panes** submenu. Tabs support up to 64 panes, including nested splits. Drag native
+the main menu's **Panes** submenu. Tabs support up to 64 panes, including nested splits. Hovering a pane in a split tab shows a grip at its top;
+drag the grip onto another pane in the same tab and drop it near that pane's
+edge to move it there. The half it will take is shaded, and both terminals keep
+running. Drag native
 GTK dividers to resize panes; dragging snaps to the
 focused terminal's cell size. Click a terminal or use directional/cyclic focus
 shortcuts to choose a pane. An accent border marks the focused pane, whose shell

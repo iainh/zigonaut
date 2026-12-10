@@ -42,6 +42,21 @@ export fn zgtk_layout_split(layout: *PaneLayout, vertical: bool) u64 {
     return id;
 }
 
+/// Moves a pane beside another without restarting either terminal.
+/// edge: 0 left, 1 right, 2 above, 3 below the target.
+export fn zgtk_layout_move(layout: *PaneLayout, source: u64, target: u64, edge: u8) bool {
+    if (edge > 3) return false;
+    layout.tree.movePane(source, target, layout.next_id, @fromBackingInt(@intCast(edge))) catch return false;
+    layout.next_id += 1;
+    return true;
+}
+
+/// The pane edge nearest a point, as zgtk_layout_move's edge, or -1 outside the pane.
+export fn zgtk_layout_drop_edge(x: f64, y: f64, width: f64, height: f64) i8 {
+    const edge = shared.pane_tree.nearestDropEdge(x, y, width, height) orelse return -1;
+    return @intCast(@backingInt(edge));
+}
+
 export fn zgtk_layout_close(layout: *PaneLayout, id: u64) bool {
     return layout.tree.close(id);
 }
