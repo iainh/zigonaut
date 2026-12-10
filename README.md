@@ -185,7 +185,7 @@ native About and Settings dialogs in the main menu.
 It provides an independent POSIX PTY per pane, Pango/Cairo text rendering with font fallback,
 true colour, text styles, wide characters, scrollback, copy-on-select drag selection with
 auto-scroll, double-click word, triple-click quoted text and quadruple-click line selection,
-rectangular selection with `Alt`, clipboard copy/paste, input-method commits, terminal-provided tab
+rectangular selection with `Alt`, clipboard copy/paste, shell-quoted file drops, input-method commits, terminal-provided tab
 titles, scrollback search, shell-prompt navigation, and font zoom. The initial
 Default profile starts `$SHELL` interactively, falling back to `/bin/sh` when it
 is unset, relative or not executable, and inherits the launcher's working directory.
