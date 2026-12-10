@@ -54,7 +54,8 @@ enum { SELECT_CELL, SELECT_WORD, SELECT_LINE, SELECT_WHITESPACE, SELECT_QUOTE, S
 bool zgtk_select(TerminalCore *core, uint16_t x, uint16_t y, bool begin, uint8_t unit, bool rectangle);
 void zgtk_select_clear(TerminalCore *core);
 bool zgtk_has_selection(TerminalCore *core);
-void zgtk_copy(TerminalCore *core);
+/* True when a selection was copied to the clipboard. */
+bool zgtk_copy(TerminalCore *core);
 bool zgtk_copy_last_command(TerminalCore *core);
 
 /* The same layout model used by Windows. IDs are local to a tab. GTK owns
