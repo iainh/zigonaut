@@ -192,7 +192,8 @@ is unset, relative or not executable, and inherits the launcher's working direct
 Shell exit leaves its final output visible until you close the pane.
 
 Open **Settings** (`Ctrl+,`) to edit font family/size, line height, padding,
-colour scheme, light/dark terminal themes (Rasmus or Fluent), intense text,
+colour scheme, light/dark terminal themes (Rasmus and the 16 themes bundled
+with Windows and macOS), intense text, line height (75%–200%),
 scrollback, initial window grid, and bounded terminal clipboard writes. Valid edits
 save automatically and update every open terminal without restarting shells.
 Initial grid dimensions affect new windows; zoom is temporary and `Ctrl+0`

@@ -12,16 +12,21 @@ typedef struct {
     const char *const *choices;
 } Field;
 static const char *const schemes[] = { "System", "Light", "Dark", NULL };
-static const char *const themes[] = { "Rasmus", "Fluent Light", "Fluent Dark", NULL };
+/* Indexes are persisted, so new themes go at the end. core.zig keeps the same order. */
+static const char *const themes[] = {
+    "Rasmus", "Fluent Light", "Fluent Dark", "Campbell", "Campbell Light", "Ottosson Light",
+    "Ottosson Dark", "Solarized Dark", "Merino Light", "Alpine Milk", "Buttercream Diner",
+    "Coastal Linen", "Nocturne Rose", "Oxblood Library", "Petrol Lagoon", "Phosphor Archive",
+    "Polar Aurora", NULL };
 static const char *const intense_styles[] = { "Bold and bright", "Bold", "Bright", NULL };
 #define FIELD(key, title, member, min, max, choices) { key, title, offsetof(Settings, member), min, max, choices }
 static const Field fields[] = {
     FIELD("fontSize", "Font size (points)", font_size, 6, 40, NULL),
-    FIELD("lineHeight", "Line height (%)", line_height, 100, 200, NULL),
+    FIELD("lineHeight", "Line height (%)", line_height, 75, 200, NULL),
     FIELD("padding", "Terminal padding (pixels)", padding, 0, 64, NULL),
     FIELD("colourScheme", "Colour scheme", scheme, 0, 2, schemes),
-    FIELD("lightTheme", "Light terminal theme", light_theme, 0, 2, themes),
-    FIELD("darkTheme", "Dark terminal theme", dark_theme, 0, 2, themes),
+    FIELD("lightTheme", "Light terminal theme", light_theme, 0, G_N_ELEMENTS(themes) - 2, themes),
+    FIELD("darkTheme", "Dark terminal theme", dark_theme, 0, G_N_ELEMENTS(themes) - 2, themes),
     FIELD("intenseText", "Intense text", intense, 0, 2, intense_styles),
     FIELD("systemDecorations", "Use window manager title bar (new windows)", system_decorations, 0, 1, NULL),
     FIELD("scrollback", "Scrollback lines", scrollback, 0, 1000000, NULL),

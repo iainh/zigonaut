@@ -72,6 +72,7 @@ typedef struct {
     GByteArray *pending;
     GCancellable *clipboard_read;
     int master, columns, rows, cell_width, cell_height, font_size;
+    int text_offset; /* Centres the font's natural line in the cell, as on Windows. */
     pid_t child;
     guint read_source, write_source, child_source, search_source;
     guint prompt_keys[2];
@@ -214,7 +215,7 @@ void zgtk_draw_cell(void *host, uint16_t x, uint16_t y, uint8_t columns,
     }
     if (length) {
         colour(cr, (flags & 256) && !(flags & 32) ? 0x141414 : foreground, flags & 16 ? 0.5 : 1);
-        cairo_move_to(cr, left, top);
+        cairo_move_to(cr, left, top + tab->text_offset);
         pango_cairo_show_layout(cr, cell_layout(tab, text, length, flags));
     }
     colour(cr, underline, 1);
@@ -714,8 +715,10 @@ static void set_font(Tab *tab, int size) {
     pango_font_description_set_style(tab->font, PANGO_STYLE_NORMAL);
     pango_layout_set_font_description(tab->layout, tab->font);
     pango_layout_set_text(tab->layout, "M", 1);
-    pango_layout_get_pixel_size(tab->layout, &tab->cell_width, &tab->cell_height);
-    tab->cell_height = (tab->cell_height * settings.line_height + 99) / 100;
+    int natural;
+    pango_layout_get_pixel_size(tab->layout, &tab->cell_width, &natural);
+    tab->cell_height = (natural * settings.line_height + 99) / 100;
+    tab->text_offset = (tab->cell_height - natural) / 2;
     if (gtk_widget_get_width(tab->area) > 0) {
         tab->columns = 0; /* Refresh pixel metrics even if the grid size is unchanged. */
         resize(GTK_DRAWING_AREA(tab->area), gtk_widget_get_width(tab->area), gtk_widget_get_height(tab->area), tab);
