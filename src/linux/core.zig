@@ -482,12 +482,18 @@ export fn zgtk_focus(core: *Core, focused: bool) void {
     core.terminal.setFocused(focused);
 }
 
-export fn zgtk_select(core: *Core, x: u16, y: u16, begin: bool, rectangle: bool) bool {
+export fn zgtk_select(core: *Core, x: u16, y: u16, begin: bool, unit: u8, rectangle: bool) bool {
+    const selection_unit = std.enums.fromInt(Terminal.SelectionUnit, unit) orelse return false;
     const last_row = core.terminal.rows - @as(u16, @intFromBool(core.terminal.scroll_fraction == 0));
     const point: Terminal.Point = .{ .x = @min(x, core.terminal.columns - 1), .y = @min(y, last_row) };
     if (begin) core.terminal.beginSelectionAnchor(point) catch return false;
-    core.terminal.setDerivedSelection(point, .cell, rectangle) catch return false;
+    core.terminal.setDerivedSelection(point, selection_unit, rectangle and selection_unit == .cell) catch return false;
     return true;
+}
+
+export fn zgtk_select_clear(core: *Core) void {
+    core.terminal.endSelectionAnchor();
+    core.terminal.setSelection(null) catch {};
 }
 
 export fn zgtk_copy(core: *Core) void {
