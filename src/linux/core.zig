@@ -97,6 +97,7 @@ extern fn zgtk_title(?*anyopaque, [*]const u8, usize) void;
 extern fn zgtk_clipboard(?*anyopaque, [*]const u8, usize) void;
 extern fn zgtk_bell(?*anyopaque) void;
 extern fn zgtk_notify(?*anyopaque, [*]const u8, usize, [*]const u8, usize) void;
+extern fn zgtk_progress(?*anyopaque, bool, u8, u8) void;
 extern fn zgtk_begin_frame(?*anyopaque, u32, f32, bool) void;
 extern fn zgtk_shift_scene(?*anyopaque, i32, u16, u32) bool;
 extern fn zgtk_draw_background(?*anyopaque, u16, u16, u16, u32) void;
@@ -119,6 +120,7 @@ const Core = struct {
     link_cache: Terminal.LinkCache = .{},
     visual_dirty: bool = true,
     clear_scene: bool = true,
+    progress_value: u8 = 0,
 
     fn clipboard(context: ?*anyopaque, operation: Terminal.ClipboardWriteOperation) Terminal.ClipboardWriteResult {
         const self: *Core = @ptrCast(@alignCast(context.?));
@@ -177,6 +179,19 @@ const Core = struct {
         const self: *Core = @ptrCast(@alignCast(context.?));
         if (heading.len + body.len > notification_max_bytes) return;
         zgtk_notify(self.host, heading.ptr, heading.len, body.ptr, body.len);
+    }
+
+    /// OSC 9;4. Error and paused reports without a value keep the last one,
+    /// as on macOS.
+    fn progress(context: ?*anyopaque, update: Terminal.ProgressUpdate) void {
+        const self: *Core = @ptrCast(@alignCast(context.?));
+        switch (update) {
+            .remove => zgtk_progress(self.host, false, 0, 0),
+            .report => |report| {
+                self.progress_value = report.value orelse if (report.state == .normal) 0 else self.progress_value;
+                zgtk_progress(self.host, true, @intFromEnum(report.state), self.progress_value);
+            },
+        }
     }
 
     pub fn beginFrame(self: *Core, frame: Terminal.Frame) void {
@@ -296,7 +311,37 @@ export fn zgtk_create(host: ?*anyopaque) ?*Core {
         zgtk_destroy(core);
         return null;
     };
+    core.terminal.setProgressReport(Core.progress, core) catch {
+        zgtk_destroy(core);
+        return null;
+    };
+    core.terminal.enableProgramStatus() catch {
+        zgtk_destroy(core);
+        return null;
+    };
     return core;
+}
+
+/// OSC 7501: the state of the most urgent record, as on Windows tabs (0
+/// absent, then idle, working, done, blocked, failed), and its label. The
+/// generation changes whenever the records do, including on focus.
+export fn zgtk_program_status(core: *Core, label: [*]u8, capacity: usize, generation: *u64) u8 {
+    const store = &core.terminal.program_status;
+    generation.* = store.generation;
+    if (capacity == 0) return 0;
+    // On overflow the label is a static state name rather than the buffer.
+    const text = store.label(label[0 .. capacity - 1]);
+    const length = @min(text.len, capacity - 1);
+    if (text.ptr != label) @memcpy(label[0..length], text[0..length]);
+    label[length] = 0;
+    const record = store.selected() orelse return 0;
+    return @intFromEnum(record.state) + 1;
+}
+
+/// The shell exited: transient work ends, and so does any command in flight.
+export fn zgtk_program_ended(core: *Core) void {
+    core.terminal.program_status.endProgram();
+    core.terminal.resetCommandLifecycle();
 }
 
 export fn zgtk_set_command_notifications(core: *Core, enabled: bool) void {

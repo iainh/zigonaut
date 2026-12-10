@@ -14,6 +14,11 @@ void zgtk_destroy(TerminalCore *core);
 /* Notify through zgtk_notify when an OSC 133 command lasting at least five
  * seconds finishes in an unfocused pane. Off by default. */
 void zgtk_set_command_notifications(TerminalCore *core, bool enabled);
+/* OSC 7501 program status: 0 absent, then idle, working, done, blocked,
+ * failed. Writes a NUL-terminated label; the generation changes with it. */
+enum { STATUS_NONE, STATUS_IDLE, STATUS_WORKING, STATUS_DONE, STATUS_BLOCKED, STATUS_FAILED };
+uint8_t zgtk_program_status(TerminalCore *core, char *label, size_t capacity, uint64_t *generation);
+void zgtk_program_ended(TerminalCore *core);
 void zgtk_feed(TerminalCore *core, const char *bytes, size_t length);
 bool zgtk_resize(TerminalCore *core, uint16_t columns, uint16_t rows,
                   uint32_t cell_width, uint32_t cell_height);
@@ -89,6 +94,8 @@ void zgtk_write(void *host, const char *bytes, size_t length);
 void zgtk_title(void *host, const char *bytes, size_t length);
 void zgtk_clipboard(void *host, const char *bytes, size_t length);
 void zgtk_bell(void *host);
+/* OSC 9;4. state: 0 normal, 1 error, 2 indeterminate, 3 paused; value 0..100. */
+void zgtk_progress(void *host, bool active, uint8_t state, uint8_t value);
 /* Title and body are borrowed bytes from the terminal, not necessarily UTF-8. */
 void zgtk_notify(void *host, const char *title, size_t title_length, const char *body, size_t body_length);
 void zgtk_begin_frame(void *host, uint32_t background, float scroll_offset, bool clear);

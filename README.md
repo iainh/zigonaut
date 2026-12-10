@@ -281,6 +281,13 @@ command lasting at least five seconds finishes in an unfocused pane. The
 terminal bell asks the desktop to beep and marks a tab you cannot see as
 needing attention until you select it.
 
+OSC 7501 program status shows on each tab as on Windows: a spinner while a
+program works, and an icon for idle, done, blocked or failed, with the status
+text as its tooltip. Finished results clear when you next focus their pane.
+OSC 9;4 progress from the focused terminal of the active window appears on
+docks and task managers that support the Unity launcher API, such as KDE
+Plasma's; reports expire after 15 seconds without an update, as on macOS.
+
 | Linux shortcut | Action |
 | --- | --- |
 | `Ctrl+Shift+T` | Open a tab |

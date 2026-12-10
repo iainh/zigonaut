@@ -26,6 +26,7 @@ const Capture = struct {
     background_columns: usize = 0,
     scroll_offset: f32 = 0,
     bells: usize = 0,
+    progress: ?[3]u8 = null, // active, state, value
     notifications: usize = 0,
     notification: std.Io.Writer.Allocating = .init(std.testing.allocator),
 
@@ -59,6 +60,9 @@ export fn zgtk_notify(host: ?*anyopaque, title: [*]const u8, title_length: usize
     state.notifications += 1;
     state.notification.clearRetainingCapacity();
     state.notification.writer.print("{s}|{s}", .{ title[0..title_length], body[0..body_length] }) catch unreachable;
+}
+export fn zgtk_progress(host: ?*anyopaque, active: bool, state: u8, value: u8) void {
+    capture(host).progress = .{ @intFromBool(active), state, value };
 }
 export fn zgtk_begin_frame(host: ?*anyopaque, background: u32, scroll_offset: f32, _: bool) void {
     capture(host).background = background;
@@ -241,6 +245,35 @@ test "Linux repeated-click selection units and cleared clicks" {
     c.zgtk_copy(core);
     try std.testing.expectEqualStrings("", state.clipboard.written());
     try std.testing.expect(!c.zgtk_select(core, 0, 0, true, 99, false));
+}
+
+test "Linux reports OSC 9;4 progress and OSC 7501 program status" {
+    var state = Capture{};
+    defer state.deinit();
+    const core = c.zgtk_create(&state) orelse return error.InitFailed;
+    defer c.zgtk_destroy(core);
+    try feed(core, "\x1b]9;4;1;40\x07");
+    try std.testing.expectEqual([3]u8{ 1, 0, 40 }, state.progress.?);
+    // Error without a value keeps the last value, as on macOS.
+    try feed(core, "\x1b]9;4;2\x07");
+    try std.testing.expectEqual([3]u8{ 1, 1, 40 }, state.progress.?);
+    try feed(core, "\x1b]9;4;0\x07");
+    try std.testing.expectEqual(@as(u8, 0), state.progress.?[0]);
+
+    var label: [512]u8 = undefined;
+    var generation: u64 = 0;
+    try std.testing.expectEqual(@as(u8, c.STATUS_NONE), c.zgtk_program_status(core, &label, label.len, &generation));
+    const before = generation;
+    try feed(core, "\x1b]7501;state=working:app=cargo:progress=67:title=QnVpbGQ=\x07");
+    try std.testing.expectEqual(@as(u8, c.STATUS_WORKING), c.zgtk_program_status(core, &label, label.len, &generation));
+    try std.testing.expect(generation != before);
+    try std.testing.expectEqualStrings("Working 67% · Build (app: cargo)", std.mem.span(@as([*:0]u8, @ptrCast(&label))));
+    // A truncated label stays terminated inside the buffer.
+    try std.testing.expectEqual(@as(u8, c.STATUS_WORKING), c.zgtk_program_status(core, &label, 4, &generation));
+    try std.testing.expectEqualStrings("Wor", std.mem.span(@as([*:0]u8, @ptrCast(&label))));
+    // The shell exiting ends transient work.
+    c.zgtk_program_ended(core);
+    try std.testing.expectEqual(@as(u8, c.STATUS_NONE), c.zgtk_program_status(core, &label, label.len, &generation));
 }
 
 test "Linux maps OSC 22 shapes to CSS cursor names" {
