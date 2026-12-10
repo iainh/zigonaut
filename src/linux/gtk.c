@@ -73,6 +73,8 @@ typedef struct {
     GCancellable *clipboard_read;
     int master, columns, rows, cell_width, cell_height, font_size;
     int text_offset; /* Centres the font's natural line in the cell, as on Windows. */
+    gboolean copy_flash, repaint;
+    guint copy_flash_source;
     pid_t child;
     guint read_source, write_source, child_source, search_source, synchronized_source;
     guint prompt_keys[2];
@@ -201,7 +203,8 @@ static PangoLayout *cell_layout(Tab *tab, const char *text, size_t length, uint1
 void zgtk_draw_cell(void *host, uint16_t x, uint16_t y, uint8_t columns,
                     const char *text, size_t length, uint32_t foreground,
                     uint32_t background, uint32_t underline, uint16_t flags) {
-    (void)background; /* Ordinary spans were painted before this row's glyphs. */
+    /* Ordinary spans were painted before this row's glyphs; the background
+     * colour is only needed for a copy flash. */
     Tab *tab = host;
     double left = settings.padding + x * tab->cell_width, top = settings.padding + y * tab->cell_height;
     double width = columns * tab->cell_width;
@@ -209,12 +212,17 @@ void zgtk_draw_cell(void *host, uint16_t x, uint16_t y, uint8_t columns,
     cairo_save(cr);
     cairo_rectangle(cr, left, top, width, tab->cell_height);
     cairo_clip(cr);
-    if (flags & (32 | 256 | 128)) {
+    /* A copied selection briefly swaps its colours, as on Windows and macOS. */
+    gboolean flash = (flags & 32) && tab->copy_flash;
+    if (flash) {
+        colour(cr, foreground, 1);
+        cairo_paint(cr);
+    } else if (flags & (32 | 256 | 128)) {
         colour(cr, flags & 32 ? 0x365880 : flags & 256 ? 0xc8a15a : 0x625022, 1);
         cairo_paint(cr);
     }
     if (length) {
-        colour(cr, (flags & 256) && !(flags & 32) ? 0x141414 : foreground, flags & 16 ? 0.5 : 1);
+        colour(cr, flash ? background : (flags & 256) && !(flags & 32) ? 0x141414 : foreground, flags & 16 ? 0.5 : 1);
         cairo_move_to(cr, left, top + tab->text_offset);
         pango_cairo_show_layout(cr, cell_layout(tab, text, length, flags));
     }
@@ -522,6 +530,7 @@ static void destroy_tab(gpointer data) {
     Tab *tab = data;
     stop_session(tab);
     g_clear_handle_id(&tab->autoscroll_source, g_source_remove);
+    g_clear_handle_id(&tab->copy_flash_source, g_source_remove);
     g_object_unref(tab->clipboard_read);
     zgtk_destroy(tab->core);
     zgtk_images_clear(&tab->images);
@@ -633,8 +642,9 @@ static void draw(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpoin
     Tab *tab = data;
     int scale = gtk_widget_get_scale_factor(tab->area);
     int scene_height = height + tab->cell_height;
-    gboolean force = !tab->scene || tab->scene_width != width ||
+    gboolean force = !tab->scene || tab->scene_width != width || tab->repaint ||
         tab->scene_height != scene_height || tab->scene_scale != scale;
+    tab->repaint = FALSE;
     if (force) {
         if (tab->cr) cairo_destroy(tab->cr);
         if (tab->scene) cairo_surface_destroy(tab->scene);
@@ -722,6 +732,25 @@ static gboolean files_dropped(GtkDropTarget *target, const GValue *value, double
     return pasted;
 }
 
+static gboolean end_copy_flash(gpointer data) {
+    Tab *tab = data;
+    tab->copy_flash_source = 0;
+    tab->copy_flash = FALSE;
+    tab->repaint = TRUE;
+    gtk_widget_queue_draw(tab->area);
+    return G_SOURCE_REMOVE;
+}
+
+/* Every copy of a selection flashes it for 150 ms, as on Windows and macOS. */
+static void copy_selection(Tab *tab) {
+    if (!zgtk_copy(tab->core)) return;
+    g_clear_handle_id(&tab->copy_flash_source, g_source_remove);
+    tab->copy_flash = TRUE;
+    tab->repaint = TRUE;
+    tab->copy_flash_source = g_timeout_add(150, end_copy_flash, tab);
+    gtk_widget_queue_draw(tab->area);
+}
+
 static void paste(Tab *tab) {
     GWeakRef *weak = g_new0(GWeakRef, 1);
     g_weak_ref_init(weak, tab->area);
@@ -762,7 +791,7 @@ static gboolean key_pressed(GtkEventControllerKey *controller, guint keyval,
     }
     clear_hover(tab);
     if ((state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) == (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) {
-        if (lower == GDK_KEY_c) { zgtk_copy(tab->core); return TRUE; }
+        if (lower == GDK_KEY_c) { copy_selection(tab); return TRUE; }
         if (lower == GDK_KEY_v) { paste(tab); return TRUE; }
         if (keyval == GDK_KEY_Up || keyval == GDK_KEY_Down) {
             tab->prompt_keys[keyval == GDK_KEY_Down] = keycode;
@@ -772,7 +801,7 @@ static gboolean key_pressed(GtkEventControllerKey *controller, guint keyval,
         }
     }
     if ((state & GDK_SHIFT_MASK) && keyval == GDK_KEY_Insert) { paste(tab); return TRUE; }
-    if ((state & GDK_CONTROL_MASK) && keyval == GDK_KEY_Insert) { zgtk_copy(tab->core); return TRUE; }
+    if ((state & GDK_CONTROL_MASK) && keyval == GDK_KEY_Insert) { copy_selection(tab); return TRUE; }
     if (keyval == GDK_KEY_Menu || ((state & GDK_SHIFT_MASK) && keyval == GDK_KEY_F10)) {
         show_menu(tab, settings.padding, settings.padding);
         return TRUE;
@@ -1055,7 +1084,7 @@ static gboolean pointer_button(GtkEventControllerLegacy *controller, GdkEvent *e
             stop_selection(tab);
             /* Copy on select. A plain click selects nothing, so it neither
              * leaves a highlighted cell nor replaces the clipboard. */
-            if (tab->selection_moved || tab->selection_unit != SELECT_CELL) zgtk_copy(tab->core);
+            if (tab->selection_moved || tab->selection_unit != SELECT_CELL) copy_selection(tab);
             else zgtk_select_clear(tab->core);
             gtk_widget_queue_draw(tab->area);
         }
@@ -1235,7 +1264,7 @@ static void close_pane_action(GSimpleAction *action, GVariant *parameter, gpoint
 static void copy_action(GSimpleAction *action, GVariant *parameter, gpointer data) {
     (void)action; (void)parameter;
     Tab *tab = selected_pane(data);
-    if (tab) zgtk_copy(tab->core);
+    if (tab) copy_selection(tab);
 }
 static void paste_action(GSimpleAction *action, GVariant *parameter, gpointer data) {
     (void)action; (void)parameter;

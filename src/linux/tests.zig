@@ -216,7 +216,7 @@ test "Linux rendering, selection and titles preserve terminal data across resize
     try std.testing.expectEqualStrings("Linux shell", state.title.written());
     try std.testing.expect(c.zgtk_select(core, 4, 0, true, c.SELECT_CELL, false));
     try std.testing.expect(c.zgtk_select(core, 1, 0, false, c.SELECT_CELL, false));
-    c.zgtk_copy(core);
+    _ = c.zgtk_copy(core);
     try std.testing.expectEqualStrings("lpha", state.clipboard.written());
     try std.testing.expect(c.zgtk_resize(core, 47, 12, 10, 19));
     try std.testing.expect(c.zgtk_render(core));
@@ -232,17 +232,17 @@ test "Linux repeated-click selection units and cleared clicks" {
     try feed(core, "alpha bravo charlie\r\nnext");
     // A press anywhere inside "bravo" selects the whole word, not one cell.
     try std.testing.expect(c.zgtk_select(core, 8, 0, true, c.SELECT_WORD, false));
-    c.zgtk_copy(core);
+    _ = c.zgtk_copy(core);
     try std.testing.expectEqualStrings("bravo", state.clipboard.written());
     state.clipboard.clearRetainingCapacity();
     try std.testing.expect(c.zgtk_select(core, 8, 0, true, c.SELECT_LOGICAL_LINE, false));
-    c.zgtk_copy(core);
+    _ = c.zgtk_copy(core);
     try std.testing.expectEqualStrings("alpha bravo charlie", std.mem.trimEnd(u8, state.clipboard.written(), " \n"));
     state.clipboard.clearRetainingCapacity();
     // A cleared plain click leaves nothing to copy.
     try std.testing.expect(c.zgtk_select(core, 3, 1, true, c.SELECT_CELL, false));
     c.zgtk_select_clear(core);
-    c.zgtk_copy(core);
+    _ = c.zgtk_copy(core);
     try std.testing.expectEqualStrings("", state.clipboard.written());
     try std.testing.expect(!c.zgtk_select(core, 0, 0, true, 99, false));
 }

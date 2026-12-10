@@ -630,11 +630,12 @@ export fn zgtk_select_clear(core: *Core) void {
     core.terminal.setSelection(null) catch {};
 }
 
-export fn zgtk_copy(core: *Core) void {
-    if (!core.terminal.hasSelection()) return;
-    const text = core.terminal.selectedTextAlloc(allocator) catch return;
+export fn zgtk_copy(core: *Core) bool {
+    if (!core.terminal.hasSelection()) return false;
+    const text = core.terminal.selectedTextAlloc(allocator) catch return false;
     defer allocator.free(text);
     zgtk_clipboard(core.host, text.ptr, text.len);
+    return true;
 }
 
 export fn zgtk_copy_last_command(core: *Core) bool {
