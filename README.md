@@ -338,6 +338,9 @@ older single `padding` key apply it to both directions. **Padding colour**
 fills the padding with the theme background, or extends the edge cells'
 colours into it. **Extend** skips the top and bottom padding next to shell
 prompts and rows with default-coloured cells; **Always extend** does not.
+**Tint each pane's background** (on by default, as on Windows) gives every new
+pane a slightly different background hue, chosen away from the hues of panes
+already open; turning it off restores the theme background everywhere.
 Kitty images use the shared supported subset: in-memory RGBA and PNG transport,
 source crops, scaling and Unicode placeholders. Images composite above text and
 below the cursor, clipped to each pane's terminal grid; raw RGB-format images

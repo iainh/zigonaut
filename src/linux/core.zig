@@ -382,6 +382,50 @@ fn bundledTheme(index: u8) ?shared.theme.Theme {
 
 /// Foreground, background, cursor and the 16 ANSI colours of a bundled theme,
 /// in the order of Linux palette overrides.
+/// Picks a background tint seed for a new pane, as the Windows frontend does:
+/// a hue inside the largest gap between the hues already in use, so
+/// neighbouring panes stay easy to tell apart.
+export fn zgtk_background_seed(used: ?[*]const u16, count: usize, entropy: u64) u16 {
+    const hues = shared.theme.random_accent_count;
+    var prng = std.Random.DefaultPrng.init(entropy);
+    const random = prng.random();
+    var occupied: [hues]bool = @splat(false);
+    var occupied_count: usize = 0;
+    if (used) |seeds| for (seeds[0..count]) |seed| {
+        if (occupied[seed % hues]) continue;
+        occupied[seed % hues] = true;
+        occupied_count += 1;
+    };
+    if (occupied_count == 0 or occupied_count == hues) return random.uintLessThan(u16, hues);
+    var largest: u16 = 0;
+    var largest_count: u16 = 0;
+    for (occupied, 0..) |taken, start| {
+        if (!taken) continue;
+        const gap = gapAfter(&occupied, start);
+        if (gap > largest) {
+            largest = gap;
+            largest_count = 1;
+        } else if (gap == largest) largest_count += 1;
+    }
+    var chosen = random.uintLessThan(u16, largest_count);
+    for (occupied, 0..) |taken, start| {
+        if (!taken or gapAfter(&occupied, start) != largest) continue;
+        if (chosen > 0) {
+            chosen -= 1;
+            continue;
+        }
+        const offset = random.intRangeAtMost(u16, @max(1, (largest + 2) / 3), @min(largest - 1, (largest * 2) / 3));
+        return @intCast((start + offset) % hues);
+    }
+    unreachable;
+}
+
+fn gapAfter(occupied: *const [shared.theme.random_accent_count]bool, start: usize) u16 {
+    var gap: u16 = 1;
+    while (gap < occupied.len and !occupied[(start + gap) % occupied.len]) gap += 1;
+    return gap;
+}
+
 export fn zgtk_theme_colours(index: u8, output: *[19]u32) bool {
     const value = bundledTheme(index) orelse return false;
     output[0] = colour(value.foreground);
@@ -393,7 +437,7 @@ export fn zgtk_theme_colours(index: u8, output: *[19]u32) bool {
 
 /// overrides holds 19 colours in zgtk_theme_colours order, each 0xRRGGBB or
 /// negative to keep the theme's colour; null keeps the whole theme.
-export fn zgtk_configure(core: *Core, theme: u8, overrides: ?*const [19]i32, scrollback: u32, intense: u8, clipboard: bool, limit: u32) bool {
+export fn zgtk_configure(core: *Core, theme: u8, overrides: ?*const [19]i32, tint: i32, scrollback: u32, intense: u8, clipboard: bool, limit: u32) bool {
     zgtk_clear_hover(core);
     core.visual_dirty = true;
     var palette = bundledTheme(theme) orelse return false;
@@ -411,6 +455,7 @@ export fn zgtk_configure(core: *Core, theme: u8, overrides: ?*const [19]i32, scr
         for (&patch.ansi, values[3..]) |*slot, value| slot.* = rgb(value);
         palette = patch.apply(palette);
     }
+    if (tint >= 0) palette = shared.theme.randomizedBackground(palette, @intCast(tint & 0xffff));
     core.terminal.setTheme(palette) catch return false;
     core.terminal.setScrollbackSize(scrollback) catch return false;
     core.terminal.setIntenseTextStyle(switch (intense) {

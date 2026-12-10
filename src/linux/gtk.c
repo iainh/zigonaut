@@ -79,6 +79,7 @@ typedef struct {
     GCancellable *clipboard_read;
     int master, columns, rows, cell_width, cell_height, font_size;
     int left, top; /* Grid origin: padding plus any centring. */
+    uint16_t tint; /* Background tint seed, kept while tinting is off. */
     int text_offset; /* Centres the font's natural line in the cell, as on Windows. */
     gboolean copy_flash, repaint, hint_copies;
     size_t hint_count;
@@ -1364,7 +1365,7 @@ static void apply_tab_settings(Tab *tab) {
     tab->repaint = TRUE; /* Padding colours live in the retained scene. */
     set_font(tab, settings.font_size);
     int theme = adw_style_manager_get_dark(adw_style_manager_get_default()) ? settings.dark_theme : settings.light_theme;
-    if (!zgtk_configure(tab->core, theme, settings.palette, settings.scrollback, settings.intense,
+    if (!zgtk_configure(tab->core, theme, settings.palette, settings.tint_panes ? tab->tint : -1, settings.scrollback, settings.intense,
                         settings.clipboard, settings.clipboard_limit))
         adw_toast_overlay_add_toast(tab->window->toasts, adw_toast_new("Unable to apply terminal settings"));
     zgtk_set_command_notifications(tab->core, settings.command_notifications);
@@ -1657,6 +1658,25 @@ fail:
     return FALSE;
 }
 
+/* Spread pane tints around the colour wheel, away from those already in use. */
+static uint16_t tint_seed(GtkApplication *app, Layout *owner) {
+    GArray *used = g_array_new(FALSE, FALSE, sizeof(uint16_t));
+    for (guint j = 0; j < owner->panes->len; j++)
+        g_array_append_val(used, ((Tab *)g_ptr_array_index(owner->panes, j))->tint);
+    for (GList *it = gtk_application_get_windows(app); it; it = it->next) {
+        Window *window = g_object_get_data(G_OBJECT(it->data), "window");
+        for (int i = 0; window && i < adw_tab_view_get_n_pages(window->tabs); i++) {
+            Layout *layout = page_layout(adw_tab_view_get_nth_page(window->tabs, i));
+            for (guint j = 0; layout && layout != owner && j < layout->panes->len; j++)
+                g_array_append_val(used, ((Tab *)g_ptr_array_index(layout->panes, j))->tint);
+        }
+    }
+    uint16_t seed = zgtk_background_seed((const uint16_t *)used->data, used->len,
+                                         ((uint64_t)g_random_int() << 32) | g_random_int());
+    g_array_unref(used);
+    return seed;
+}
+
 static Tab *new_pane(Window *window, Layout *owner, uint64_t id, AdwTabPage *page, const char *directory) {
     static uint64_t next_serial = 1;
     Tab *tab = g_new0(Tab, 1);
@@ -1667,6 +1687,7 @@ static Tab *new_pane(Window *window, Layout *owner, uint64_t id, AdwTabPage *pag
     tab->window = window;
     tab->application = G_APPLICATION(gtk_window_get_application(window->window));
     tab->master = -1;
+    tab->tint = tint_seed(gtk_window_get_application(window->window), owner);
     tab->columns = settings.columns; tab->rows = settings.rows;
     tab->area = gtk_drawing_area_new();
     g_object_set(tab->area, "accessible-role", GTK_ACCESSIBLE_ROLE_TERMINAL, NULL);

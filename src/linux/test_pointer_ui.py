@@ -77,7 +77,7 @@ with tempfile.TemporaryDirectory(prefix="zigonaut-pointer-") as directory:
     config = root / "config/zigonaut/settings.ini"
     config.parent.mkdir(parents=True)
     command = shlex.join([sys.executable, str(Path(__file__).resolve()), "--fixture", str(root)])
-    config.write_text(f"[Settings]\nversion=1\nprofileCount=1\ndefaultProfile=0\npadding=13\n"
+    config.write_text(f"[Settings]\nversion=1\nprofileCount=1\ndefaultProfile=0\npadding=13\nrandomizeTabBackground=0\n"
                       f"colourScheme=2\ndarkTheme=0\n[Profile 0]\nname=Pointer\nshell=/bin/sh\ncommand={command}\n")
     # Only this process tree sees the disposable HTTPS handler. %u is a native
     # desktop-entry argument, never interpolated into a shell command.
