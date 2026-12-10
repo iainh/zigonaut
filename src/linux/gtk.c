@@ -548,6 +548,31 @@ static void paste_ready(GObject *object, GAsyncResult *result, gpointer data) {
     g_free(weak);
 }
 
+/* Dropped files paste as POSIX shell-quoted paths separated by spaces, the
+ * same text macOS produces. Files without a local path are skipped. */
+static gboolean files_dropped(GtkDropTarget *target, const GValue *value, double x, double y, gpointer data) {
+    (void)target; (void)x; (void)y;
+    Tab *tab = data;
+    GString *command = g_string_new(NULL);
+    for (GSList *it = gdk_file_list_get_files(g_value_get_boxed(value)); it; it = it->next) {
+        char *path = g_file_get_path(it->data);
+        if (!path) continue;
+        char *quoted = g_shell_quote(path);
+        if (command->len) g_string_append_c(command, ' ');
+        g_string_append(command, quoted);
+        g_free(quoted);
+        g_free(path);
+    }
+    gboolean pasted = command->len != 0;
+    if (pasted) {
+        gtk_widget_grab_focus(tab->area);
+        zgtk_paste(tab->core, command->str, command->len);
+        gtk_widget_queue_draw(tab->area);
+    }
+    g_string_free(command, TRUE);
+    return pasted;
+}
+
 static void paste(Tab *tab) {
     GWeakRef *weak = g_new0(GWeakRef, 1);
     g_weak_ref_init(weak, tab->area);
@@ -1279,6 +1304,9 @@ static Tab *new_pane(Window *window, Layout *owner, uint64_t id, AdwTabPage *pag
     g_signal_connect(motion, "leave", G_CALLBACK(pointer_leave), tab);
     gtk_widget_add_controller(tab->area, motion);
     g_signal_connect(tab->area, "unmap", G_CALLBACK(cancel_pointer), tab);
+    GtkDropTarget *drop = gtk_drop_target_new(GDK_TYPE_FILE_LIST, GDK_ACTION_COPY);
+    g_signal_connect(drop, "drop", G_CALLBACK(files_dropped), tab);
+    gtk_widget_add_controller(tab->area, GTK_EVENT_CONTROLLER(drop));
     GtkEventController *wheel = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
     g_signal_connect(wheel, "scroll", G_CALLBACK(scroll), tab);
     gtk_widget_add_controller(tab->area, wheel);
