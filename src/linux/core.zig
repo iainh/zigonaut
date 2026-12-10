@@ -122,6 +122,7 @@ const Core = struct {
     visual_dirty: bool = true,
     clear_scene: bool = true,
     progress_value: u8 = 0,
+    synchronized_output: shared.synchronized_output.Watchdog = .{},
 
     fn clipboard(context: ?*anyopaque, operation: Terminal.ClipboardWriteOperation) Terminal.ClipboardWriteResult {
         const self: *Core = @ptrCast(@alignCast(context.?));
@@ -350,8 +351,10 @@ export fn zgtk_working_directory(core: *Core, output: [*]u8, capacity: usize) bo
     return true;
 }
 
-/// The shell exited: transient work ends, and so does any command in flight.
+/// The shell exited: transient work and any held frame end, and so does any
+/// command in flight.
 export fn zgtk_program_ended(core: *Core) void {
+    endSynchronizedOutput(core);
     core.terminal.program_status.endProgram();
     core.terminal.resetCommandLifecycle();
 }
@@ -391,10 +394,35 @@ export fn zgtk_destroy(core: *Core) void {
     allocator.destroy(core);
 }
 
+fn nowMs() u64 {
+    const now = std.Io.Clock.awake.now(std.Io.Threaded.global_single_threaded.io());
+    return @intCast(@max(now.toMilliseconds(), 0));
+}
+
 export fn zgtk_feed(core: *Core, bytes: [*]const u8, length: usize) void {
     zgtk_clear_hover(core);
+    const hold_generation = core.terminal.render_hold_generation;
     core.terminal.feed(bytes[0..length]);
+    // Each completed synchronized frame restarts the watchdog, as on Windows.
+    if (hold_generation != core.terminal.render_hold_generation) _ = core.synchronized_output.clear();
+    _ = core.synchronized_output.update(core.terminal.synchronizedOutput(), nowMs());
     if (core.search.enabled) core.invalidateSearch();
+}
+
+/// Milliseconds until a held synchronized-output frame must be released, or
+/// -1 when none is held. At zero, ends mode 2026 so later output shows, like
+/// the Windows and macOS watchdogs; the host then redraws.
+export fn zgtk_synchronized_delay(core: *Core) i32 {
+    const remaining = core.synchronized_output.remaining(nowMs()) orelse return -1;
+    if (remaining != 0) return @intCast(@min(remaining, std.math.maxInt(i32)));
+    endSynchronizedOutput(core);
+    return -1;
+}
+
+fn endSynchronizedOutput(core: *Core) void {
+    core.terminal.setSynchronizedOutput(false) catch {};
+    _ = core.synchronized_output.clear();
+    core.visual_dirty = true;
 }
 
 export fn zgtk_resize(core: *Core, columns: u16, rows: u16, cell_width: u32, cell_height: u32) bool {
