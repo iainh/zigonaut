@@ -276,6 +276,20 @@ test "Linux reports OSC 9;4 progress and OSC 7501 program status" {
     try std.testing.expectEqual(@as(u8, c.STATUS_NONE), c.zgtk_program_status(core, &label, label.len, &generation));
 }
 
+test "Linux exposes the latest OSC 7 report for split and duplicate directories" {
+    var state = Capture{};
+    defer state.deinit();
+    const core = c.zgtk_create(&state) orelse return error.InitFailed;
+    defer c.zgtk_destroy(core);
+    var uri: [64]u8 = undefined;
+    try std.testing.expect(!c.zgtk_working_directory(core, &uri, uri.len));
+    try feed(core, "\x1b]7;file://localhost/home/alice/My%20Files\x07");
+    try std.testing.expect(c.zgtk_working_directory(core, &uri, uri.len));
+    try std.testing.expectEqualStrings("file://localhost/home/alice/My%20Files", std.mem.span(@as([*:0]u8, @ptrCast(&uri))));
+    // Too long to terminate in the buffer is refused, not truncated.
+    try std.testing.expect(!c.zgtk_working_directory(core, &uri, 38));
+}
+
 test "Linux maps OSC 22 shapes to CSS cursor names" {
     var state = Capture{};
     defer state.deinit();
