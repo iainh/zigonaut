@@ -22,6 +22,8 @@ static const char *const themes[] = {
     "Ottosson Dark", "Solarized Dark", "Merino Light", "Alpine Milk", "Buttercream Diner",
     "Coastal Linen", "Nocturne Rose", "Oxblood Library", "Petrol Lagoon", "Phosphor Archive",
     "Polar Aurora", NULL };
+/* Background, or extend edge cells into the padding, as on Windows and macOS. */
+static const char *const padding_colours[] = { "Background", "Extend", "Always extend", NULL };
 static const char *const positions[] = { "Top left", "Centred", NULL };
 static const char *const intense_styles[] = { "Bold and bright", "Bold", "Bright", NULL };
 /* The Windows weight names; gtk.c maps each to its Pango weight. */
@@ -38,6 +40,7 @@ static const Field fields[] = {
     FIELD("paddingX", "Horizontal padding (pixels)", padding_x, 0, 64, NULL, GROUP_TEXT),
     FIELD("paddingY", "Vertical padding (pixels)", padding_y, 0, 64, NULL, GROUP_TEXT),
     CHOICE("contentPosition", "Content position", centred, positions, GROUP_TEXT),
+    CHOICE("paddingColour", "Padding colour", padding_colour, padding_colours, GROUP_TEXT),
     CHOICE("colourScheme", "Colour scheme", scheme, schemes, GROUP_TEXT),
     CHOICE("lightTheme", "Light terminal theme", light_theme, themes, GROUP_TEXT),
     CHOICE("darkTheme", "Dark terminal theme", dark_theme, themes, GROUP_TEXT),

@@ -24,6 +24,7 @@ const Capture = struct {
     drawn_cells: usize = 0,
     background_spans: usize = 0,
     background_columns: usize = 0,
+    extending_rows: u32 = 0,
     scroll_offset: f32 = 0,
     bells: usize = 0,
     progress: ?[3]u8 = null, // active, state, value
@@ -76,7 +77,8 @@ export fn zgtk_begin_frame(host: ?*anyopaque, background: u32, scroll_offset: f3
     capture(host).images = 0;
     capture(host).underlined = 0;
 }
-export fn zgtk_draw_background(host: ?*anyopaque, _: u16, _: u16, columns: u16, _: u32) void {
+export fn zgtk_draw_background(host: ?*anyopaque, _: u16, y: u16, columns: u16, _: u32, extends: bool) void {
+    if (extends and y < 32) capture(host).extending_rows |= @as(u32, 1) << @intCast(y);
     capture(host).background_spans += 1;
     capture(host).background_columns += columns;
 }
@@ -685,6 +687,18 @@ test "Linux command output copy is explicit, pane-local and never reuses an empt
     try feed(core, "\x1b]133;B\x07true\x1b]133;C\x07\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ ");
     try std.testing.expect(!c.zgtk_copy_last_command(core));
     try std.testing.expectEqualStrings("café 界\nsecond", state.clipboard.written());
+}
+
+test "GTK padding extension skips prompt rows and rows with default backgrounds" {
+    var state = Capture{};
+    defer state.deinit();
+    const core = c.zgtk_create(&state) orelse return error.InitFailed;
+    defer c.zgtk_destroy(core);
+    try std.testing.expect(c.zgtk_resize(core, 10, 3, 8, 16));
+    // Fill with blue, then mark row 0 as a prompt and give row 2 one default cell.
+    try feed(core, "\x1b[44m\x1b[2J\x1b[H\x1b]133;A\x07$\x1b[3;5H\x1b[0mX");
+    try std.testing.expect(c.zgtk_render(core));
+    try std.testing.expectEqual(@as(u32, 0b010), state.extending_rows & 0b111);
 }
 
 test "retained GTK fractional scroll presents without redrawing unchanged cells" {
