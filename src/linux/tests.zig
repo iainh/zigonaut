@@ -243,6 +243,18 @@ test "Linux repeated-click selection units and cleared clicks" {
     try std.testing.expect(!c.zgtk_select(core, 0, 0, true, 99, false));
 }
 
+test "Linux maps OSC 22 shapes to CSS cursor names" {
+    var state = Capture{};
+    defer state.deinit();
+    const core = c.zgtk_create(&state) orelse return error.InitFailed;
+    defer c.zgtk_destroy(core);
+    try std.testing.expectEqualStrings("text", std.mem.span(c.zgtk_mouse_shape(core)));
+    try feed(core, "\x1b]22;nwse-resize\x07");
+    try std.testing.expectEqualStrings("nwse-resize", std.mem.span(c.zgtk_mouse_shape(core)));
+    try feed(core, "\x1b]22;not-allowed\x07");
+    try std.testing.expectEqualStrings("not-allowed", std.mem.span(c.zgtk_mouse_shape(core)));
+}
+
 test "Linux forwards the bell and bounded OSC 9 and 777 desktop notifications" {
     var state = Capture{};
     defer state.deinit();
