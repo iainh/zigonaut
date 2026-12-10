@@ -2,6 +2,8 @@
 #include <adwaita.h>
 
 #define ZGTK_MAX_PROFILES 32
+/* Colour overrides: foreground, background, cursor, then ANSI 0-15. */
+#define ZGTK_PALETTE_SIZE 19
 typedef struct {
     char name[128], shell[4096], command[4096], directory[4096];
 } Profile;
@@ -11,7 +13,8 @@ typedef struct {
     char pipe_command[4096]; /* Empty copies command output instead of piping it. */
     int font_size, line_height, padding, scheme, light_theme, dark_theme;
     int scrollback, columns, rows, intense, clipboard, clipboard_limit, system_decorations;
-    int command_notifications;
+    int command_notifications, font_weight, intense_weight;
+    int palette[ZGTK_PALETTE_SIZE]; /* 0xRRGGBB, or -1 to use the theme's colour. */
     int profile_count, default_profile;
     Profile profiles[ZGTK_MAX_PROFILES];
 } Settings;

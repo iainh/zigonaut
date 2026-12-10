@@ -365,14 +365,45 @@ export fn zgtk_set_command_notifications(core: *Core, enabled: bool) void {
     core.terminal.setCommandNotifications(enabled);
 }
 
-export fn zgtk_configure(core: *Core, theme: u8, scrollback: u32, intense: u8, clipboard: bool, limit: u32) bool {
-    zgtk_clear_hover(core);
-    core.visual_dirty = true;
-    if (theme > bundled_themes.len) return false;
-    const palette = if (theme == 0) shared.theme.rasmus else switch (theme - 1) {
-        inline 0...bundled_themes.len - 1 => |index| shared.theme.parseJson(allocator, @embedFile(bundled_themes[index])) catch return false,
+fn bundledTheme(index: u8) ?shared.theme.Theme {
+    if (index > bundled_themes.len) return null;
+    return if (index == 0) shared.theme.rasmus else switch (index - 1) {
+        inline 0...bundled_themes.len - 1 => |i| shared.theme.parseJson(allocator, @embedFile(bundled_themes[i])) catch null,
         else => unreachable,
     };
+}
+
+/// Foreground, background, cursor and the 16 ANSI colours of a bundled theme,
+/// in the order of Linux palette overrides.
+export fn zgtk_theme_colours(index: u8, output: *[19]u32) bool {
+    const value = bundledTheme(index) orelse return false;
+    output[0] = colour(value.foreground);
+    output[1] = colour(value.background);
+    output[2] = colour(value.cursor);
+    for (value.ansi, 0..) |entry, i| output[3 + i] = colour(entry);
+    return true;
+}
+
+/// overrides holds 19 colours in zgtk_theme_colours order, each 0xRRGGBB or
+/// negative to keep the theme's colour; null keeps the whole theme.
+export fn zgtk_configure(core: *Core, theme: u8, overrides: ?*const [19]i32, scrollback: u32, intense: u8, clipboard: bool, limit: u32) bool {
+    zgtk_clear_hover(core);
+    core.visual_dirty = true;
+    var palette = bundledTheme(theme) orelse return false;
+    if (overrides) |values| {
+        var patch: shared.theme.Overrides = .{};
+        const rgb = struct {
+            fn get(value: i32) ?shared.theme.Color {
+                if (value < 0 or value > 0xffffff) return null;
+                return .{ .red = @intCast(value >> 16), .green = @intCast((value >> 8) & 255), .blue = @intCast(value & 255) };
+            }
+        }.get;
+        patch.foreground = rgb(values[0]);
+        patch.background = rgb(values[1]);
+        patch.cursor = rgb(values[2]);
+        for (&patch.ansi, values[3..]) |*slot, value| slot.* = rgb(value);
+        palette = patch.apply(palette);
+    }
     core.terminal.setTheme(palette) catch return false;
     core.terminal.setScrollbackSize(scrollback) catch return false;
     core.terminal.setIntenseTextStyle(switch (intense) {

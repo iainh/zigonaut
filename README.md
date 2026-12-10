@@ -328,8 +328,10 @@ Plasma's; reports expire after 15 seconds without an update, as on macOS.
 
 This is an initial frontend, not feature parity with Windows or macOS. It does
 not yet include a screen-reader text interface.
-Settings cover the supported Linux subset, not Windows backdrop materials or
-palette overrides.
+Settings cover the supported Linux subset, not Windows backdrop materials.
+**Settings > Appearance** chooses regular and bold font weights and can override
+the theme's foreground, background, cursor and 16 ANSI colours; each override
+has a reset button that returns it to the theme colour.
 Kitty images use the shared supported subset: in-memory RGBA and PNG transport,
 source crops, scaling and Unicode placeholders. Images composite above text and
 below the cursor, clipped to each pane's terminal grid; raw RGB-format images

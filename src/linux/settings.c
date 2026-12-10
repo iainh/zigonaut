@@ -1,5 +1,7 @@
 #include "settings.h"
+#include "core.h"
 #include <errno.h>
+#include <math.h>
 #include <stddef.h>
 #include <unistd.h>
 
@@ -10,7 +12,9 @@ typedef struct {
     size_t offset;
     int minimum, maximum;
     const char *const *choices;
+    int group;
 } Field;
+enum { GROUP_TEXT, GROUP_BEHAVIOUR };
 static const char *const schemes[] = { "System", "Light", "Dark", NULL };
 /* Indexes are persisted, so new themes go at the end. core.zig keeps the same order. */
 static const char *const themes[] = {
@@ -19,23 +23,38 @@ static const char *const themes[] = {
     "Coastal Linen", "Nocturne Rose", "Oxblood Library", "Petrol Lagoon", "Phosphor Archive",
     "Polar Aurora", NULL };
 static const char *const intense_styles[] = { "Bold and bright", "Bold", "Bright", NULL };
-#define FIELD(key, title, member, min, max, choices) { key, title, offsetof(Settings, member), min, max, choices }
+/* The Windows weight names; gtk.c maps each to its Pango weight. */
+static const char *const weights[] = {
+    "Thin", "Extra Light", "Light", "Semilight", "Regular", "Medium", "Semibold", "Bold",
+    "Extra Bold", "Black", NULL };
+#define FIELD(key, title, member, min, max, choices, group) { key, title, offsetof(Settings, member), min, max, choices, group }
+#define CHOICE(key, title, member, choices, group) FIELD(key, title, member, 0, G_N_ELEMENTS(choices) - 2, choices, group)
 static const Field fields[] = {
-    FIELD("fontSize", "Font size (points)", font_size, 6, 40, NULL),
-    FIELD("lineHeight", "Line height (%)", line_height, 75, 200, NULL),
-    FIELD("padding", "Terminal padding (pixels)", padding, 0, 64, NULL),
-    FIELD("colourScheme", "Colour scheme", scheme, 0, 2, schemes),
-    FIELD("lightTheme", "Light terminal theme", light_theme, 0, G_N_ELEMENTS(themes) - 2, themes),
-    FIELD("darkTheme", "Dark terminal theme", dark_theme, 0, G_N_ELEMENTS(themes) - 2, themes),
-    FIELD("intenseText", "Intense text", intense, 0, 2, intense_styles),
-    FIELD("systemDecorations", "Use window manager title bar (new windows)", system_decorations, 0, 1, NULL),
-    FIELD("scrollback", "Scrollback lines", scrollback, 0, 1000000, NULL),
-    FIELD("columns", "Initial columns (new windows)", columns, 20, 500, NULL),
-    FIELD("rows", "Initial rows (new windows)", rows, 5, 200, NULL),
-    FIELD("terminalClipboardWrites", "Allow terminal clipboard writes", clipboard, 0, 1, NULL),
-    FIELD("clipboardLimit", "Clipboard write limit (bytes)", clipboard_limit, 1, 16777216, NULL),
-    FIELD("commandNotifications", "Notify when long commands finish", command_notifications, 0, 1, NULL),
+    FIELD("fontSize", "Font size (points)", font_size, 6, 40, NULL, GROUP_TEXT),
+    CHOICE("fontWeight", "Font weight", font_weight, weights, GROUP_TEXT),
+    CHOICE("intenseWeight", "Bold text weight", intense_weight, weights, GROUP_TEXT),
+    FIELD("lineHeight", "Line height (%)", line_height, 75, 200, NULL, GROUP_TEXT),
+    FIELD("padding", "Terminal padding (pixels)", padding, 0, 64, NULL, GROUP_TEXT),
+    CHOICE("colourScheme", "Colour scheme", scheme, schemes, GROUP_TEXT),
+    CHOICE("lightTheme", "Light terminal theme", light_theme, themes, GROUP_TEXT),
+    CHOICE("darkTheme", "Dark terminal theme", dark_theme, themes, GROUP_TEXT),
+    CHOICE("intenseText", "Intense text", intense, intense_styles, GROUP_TEXT),
+    FIELD("systemDecorations", "Use window manager title bar (new windows)", system_decorations, 0, 1, NULL, GROUP_TEXT),
+    FIELD("scrollback", "Scrollback lines", scrollback, 0, 1000000, NULL, GROUP_BEHAVIOUR),
+    FIELD("columns", "Initial columns (new windows)", columns, 20, 500, NULL, GROUP_BEHAVIOUR),
+    FIELD("rows", "Initial rows (new windows)", rows, 5, 200, NULL, GROUP_BEHAVIOUR),
+    FIELD("terminalClipboardWrites", "Allow terminal clipboard writes", clipboard, 0, 1, NULL, GROUP_BEHAVIOUR),
+    FIELD("clipboardLimit", "Clipboard write limit (bytes)", clipboard_limit, 1, 16777216, NULL, GROUP_BEHAVIOUR),
+    FIELD("commandNotifications", "Notify when long commands finish", command_notifications, 0, 1, NULL, GROUP_BEHAVIOUR),
 };
+/* Keys in the [Palette] group and their labels, in the order of Settings.palette. */
+static const char *const palette_keys[ZGTK_PALETTE_SIZE] = {
+    "foreground", "background", "cursor", "ansi0", "ansi1", "ansi2", "ansi3", "ansi4", "ansi5",
+    "ansi6", "ansi7", "ansi8", "ansi9", "ansi10", "ansi11", "ansi12", "ansi13", "ansi14", "ansi15" };
+static const char *const palette_titles[ZGTK_PALETTE_SIZE] = {
+    "Foreground", "Background", "Cursor", "Black", "Red", "Green", "Yellow", "Blue", "Magenta",
+    "Cyan", "White", "Bright black", "Bright red", "Bright green", "Bright yellow", "Bright blue",
+    "Bright magenta", "Bright cyan", "Bright white" };
 
 void settings_defaults(Settings *s) {
     memset(s, 0, sizeof *s);
@@ -44,6 +63,8 @@ void settings_defaults(Settings *s) {
     s->light_theme = 1; s->dark_theme = 2;
     s->scrollback = 10000; s->columns = 80; s->rows = 24;
     s->clipboard_limit = 1048576;
+    s->font_weight = 4; s->intense_weight = 7; /* Regular and Bold. */
+    for (int i = 0; i < ZGTK_PALETTE_SIZE; i++) s->palette[i] = -1;
     s->profile_count = 1;
     g_strlcpy(s->profiles[0].name, "Default", sizeof s->profiles[0].name);
     const char *shell = g_getenv("SHELL");
@@ -68,6 +89,8 @@ static gboolean validate(const Settings *s, GError **error) {
         int value = *(const int *)((const char *)s + f->offset);
         if (value < f->minimum || value > f->maximum) return invalid(error, f->title);
     }
+    for (int i = 0; i < ZGTK_PALETTE_SIZE; i++)
+        if (s->palette[i] < -1 || s->palette[i] > 0xffffff) return invalid(error, "Colour overrides must be #RRGGBB colours.");
     if (s->profile_count < 1 || s->profile_count > ZGTK_MAX_PROFILES ||
         s->default_profile < 0 || s->default_profile >= s->profile_count)
         return invalid(error, "Keep at least one profile and choose a default.");
@@ -124,6 +147,16 @@ gboolean settings_load(Settings *s, GError **error) {
         if (g_key_file_has_key(file, "Settings", f->key, NULL))
             *(int *)((char *)next + f->offset) = g_key_file_get_integer(file, "Settings", f->key, &local);
     }
+    for (int i = 0; !local && i < ZGTK_PALETTE_SIZE; i++) {
+        if (!g_key_file_has_key(file, "Palette", palette_keys[i], NULL)) continue;
+        char *value = g_key_file_get_string(file, "Palette", palette_keys[i], &local);
+        guint64 rgb;
+        if (value && (value[0] != '#' || strlen(value) != 7 ||
+                      !g_ascii_string_to_unsigned(value + 1, 16, 0, 0xffffff, &rgb, NULL)))
+            invalid(&local, "Colour overrides must be #RRGGBB colours.");
+        else if (value) next->palette[i] = (int)rgb;
+        g_free(value);
+    }
     if (!local) next->profile_count = g_key_file_get_integer(file, "Settings", "profileCount", &local);
     if (!local) next->default_profile = g_key_file_get_integer(file, "Settings", "defaultProfile", &local);
     if (!local && (next->profile_count < 1 || next->profile_count > ZGTK_MAX_PROFILES)) invalid(&local, "Invalid profile count.");
@@ -153,6 +186,11 @@ gboolean settings_save(const Settings *s, GError **error) {
         const Field *f = &fields[i];
         g_key_file_set_integer(file, "Settings", f->key, *(const int *)((const char *)s + f->offset));
     }
+    for (int i = 0; i < ZGTK_PALETTE_SIZE; i++) if (s->palette[i] >= 0) {
+        char colour[8];
+        g_snprintf(colour, sizeof colour, "#%06x", s->palette[i]);
+        g_key_file_set_string(file, "Palette", palette_keys[i], colour);
+    }
     g_key_file_set_integer(file, "Settings", "profileCount", s->profile_count);
     g_key_file_set_integer(file, "Settings", "defaultProfile", s->default_profile);
     for (int i = 0; i < s->profile_count; i++) {
@@ -181,6 +219,8 @@ typedef struct {
     gpointer data;
     AdwDialog *dialog;
     GtkWidget *font, *pipe_command, *controls[G_N_ELEMENTS(fields)];
+    GtkWidget *colours[ZGTK_PALETTE_SIZE], *resets[ZGTK_PALETTE_SIZE];
+    int palette[ZGTK_PALETTE_SIZE];
     GtkWidget *names[ZGTK_MAX_PROFILES], *shells[ZGTK_MAX_PROFILES];
     GtkWidget *commands[ZGTK_MAX_PROFILES], *directories[ZGTK_MAX_PROFILES];
     AdwPreferencesGroup *groups[ZGTK_MAX_PROFILES];
@@ -300,6 +340,46 @@ static gboolean collect(GtkWidget *widget, char *buffer, size_t capacity, GError
     return TRUE;
 }
 
+static GtkWidget *control(Editor *e, const char *key) {
+    for (guint i = 0; i < G_N_ELEMENTS(fields); i++) if (!strcmp(fields[i].key, key)) return e->controls[i];
+    g_assert_not_reached();
+}
+
+/* Unset colours show what the active theme uses, so the buttons always
+ * preview the terminal. Called whenever an override or theme changes. */
+static void show_palette(Editor *e) {
+    gboolean dark = adw_style_manager_get_dark(adw_style_manager_get_default());
+    int theme = (int)adw_combo_row_get_selected(ADW_COMBO_ROW(control(e, dark ? "darkTheme" : "lightTheme")));
+    uint32_t base[ZGTK_PALETTE_SIZE] = {0};
+    zgtk_theme_colours((uint8_t)theme, base);
+    gboolean updating = e->updating;
+    e->updating = TRUE;
+    for (int i = 0; i < ZGTK_PALETTE_SIZE; i++) {
+        uint32_t rgb = e->palette[i] >= 0 ? (uint32_t)e->palette[i] : base[i];
+        GdkRGBA colour = { ((rgb >> 16) & 255) / 255.f, ((rgb >> 8) & 255) / 255.f, (rgb & 255) / 255.f, 1 };
+        gtk_color_dialog_button_set_rgba(GTK_COLOR_DIALOG_BUTTON(e->colours[i]), &colour);
+        gtk_widget_set_visible(e->resets[i], e->palette[i] >= 0);
+    }
+    e->updating = updating;
+}
+
+static void colour_chosen(GObject *button, GParamSpec *property, gpointer data) {
+    (void)property;
+    Editor *e = data;
+    if (e->updating) return;
+    const GdkRGBA *colour = gtk_color_dialog_button_get_rgba(GTK_COLOR_DIALOG_BUTTON(button));
+    int index = GPOINTER_TO_INT(g_object_get_data(button, "index"));
+    e->palette[index] = (int)lround(colour->red * 255) << 16 | (int)lround(colour->green * 255) << 8 |
+                        (int)lround(colour->blue * 255);
+    changed(NULL, e);
+}
+
+static void colour_reset(GtkButton *button, gpointer data) {
+    Editor *e = data;
+    e->palette[GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button), "index"))] = -1;
+    changed(NULL, e);
+}
+
 static void changed(GtkWidget *widget, gpointer data) {
     (void)widget;
     Editor *e = data;
@@ -313,6 +393,7 @@ static void changed(GtkWidget *widget, gpointer data) {
         *(int *)((char *)s + fields[i].offset) = fields[i].choices ? (int)adw_combo_row_get_selected(ADW_COMBO_ROW(control)) :
             GTK_IS_SWITCH(control) ? gtk_switch_get_active(GTK_SWITCH(control)) : gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(control));
     }
+    memcpy(s->palette, e->palette, sizeof s->palette);
     s->profile_count = e->count;
     s->default_profile = (int)adw_combo_row_get_selected(e->default_profile);
     for (int i = 0; !error && i < e->count; i++) {
@@ -327,6 +408,7 @@ static void changed(GtkWidget *widget, gpointer data) {
         *e->settings = *s;
         e->applied(e->data);
     }
+    show_palette(e);
     for (guint i = 0; i < G_N_ELEMENTS(e->errors); i++) {
         adw_preferences_group_set_description(e->errors[i], error ? error->message : NULL);
         gtk_widget_set_visible(GTK_WIDGET(e->errors[i]), error != NULL);
@@ -398,8 +480,39 @@ void settings_present(GtkWindow *parent, Settings *settings, void (*applied)(gpo
             else g_signal_connect(control, "value-changed", G_CALLBACK(changed), e);
         }
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), f->title);
-        adw_preferences_group_add(i < 8 ? look : behaviour, row);
+        adw_preferences_group_add(f->group == GROUP_TEXT ? look : behaviour, row);
     }
+    AdwPreferencesGroup *palette = ADW_PREFERENCES_GROUP(adw_preferences_group_new());
+    adw_preferences_group_set_title(palette, "Palette overrides");
+    adw_preferences_page_add(appearance, palette);
+    GtkWidget *expander = adw_expander_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(expander), "Foreground, background, cursor and ANSI colours");
+    adw_expander_row_set_subtitle(ADW_EXPANDER_ROW(expander), "Overrides apply on top of both terminal themes");
+    adw_preferences_group_add(palette, expander);
+    memcpy(e->palette, settings->palette, sizeof e->palette);
+    GtkColorDialog *dialog = gtk_color_dialog_new();
+    gtk_color_dialog_set_with_alpha(dialog, FALSE);
+    for (int i = 0; i < ZGTK_PALETTE_SIZE; i++) {
+        GtkWidget *row = adw_action_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), palette_titles[i]);
+        e->resets[i] = gtk_button_new_from_icon_name("edit-undo-symbolic");
+        gtk_widget_add_css_class(e->resets[i], "flat");
+        gtk_widget_set_valign(e->resets[i], GTK_ALIGN_CENTER);
+        gtk_widget_set_tooltip_text(e->resets[i], "Use theme colour");
+        gtk_accessible_update_property(GTK_ACCESSIBLE(e->resets[i]), GTK_ACCESSIBLE_PROPERTY_LABEL, "Use theme colour", -1);
+        g_object_set_data(G_OBJECT(e->resets[i]), "index", GINT_TO_POINTER(i));
+        g_signal_connect(e->resets[i], "clicked", G_CALLBACK(colour_reset), e);
+        e->colours[i] = gtk_color_dialog_button_new(g_object_ref(dialog));
+        gtk_widget_set_valign(e->colours[i], GTK_ALIGN_CENTER);
+        gtk_accessible_update_property(GTK_ACCESSIBLE(e->colours[i]), GTK_ACCESSIBLE_PROPERTY_LABEL, palette_titles[i], -1);
+        g_object_set_data(G_OBJECT(e->colours[i]), "index", GINT_TO_POINTER(i));
+        g_signal_connect(e->colours[i], "notify::rgba", G_CALLBACK(colour_chosen), e);
+        adw_action_row_add_suffix(ADW_ACTION_ROW(row), e->resets[i]);
+        adw_action_row_add_suffix(ADW_ACTION_ROW(row), e->colours[i]);
+        adw_expander_row_add_row(ADW_EXPANDER_ROW(expander), row);
+    }
+    g_object_unref(dialog);
+    show_palette(e);
     AdwPreferencesGroup *integration = ADW_PREFERENCES_GROUP(adw_preferences_group_new());
     adw_preferences_group_set_title(integration, "Shell integration");
     adw_preferences_group_set_description(integration, "Copy Last Command Output (Ctrl+Shift+G) sends the output to this command on standard input, run with /bin/sh -c in the pane's reported directory. Leave it empty to copy the output.");

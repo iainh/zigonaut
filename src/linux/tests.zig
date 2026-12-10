@@ -632,26 +632,36 @@ test "Linux settings update live themes and enforce opt-in bounded clipboard wri
     defer c.zgtk_destroy(core);
     try feed(core, "retained\x1b]52;c;b25l\x07");
     try std.testing.expectEqualStrings("", state.clipboard.written());
-    try std.testing.expect(c.zgtk_configure(core, 1, 100, 1, true, 3));
+    try std.testing.expect(c.zgtk_configure(core, 1, null, 100, 1, true, 3));
     try std.testing.expect(c.zgtk_render(core));
     try std.testing.expectEqual(@as(u32, 0xffffff), state.background);
     try std.testing.expectEqualStrings("retained", state.first_row[0..8]);
     try feed(core, "\x1b]52;c;b25l\x07\x1b]52;c;Zm91cg==\x07");
     try std.testing.expectEqualStrings("one", state.clipboard.written());
-    try std.testing.expect(c.zgtk_configure(core, 0, 0, 2, false, 3));
+    try std.testing.expect(c.zgtk_configure(core, 0, null, 0, 2, false, 3));
     try std.testing.expect(c.zgtk_render(core));
     try std.testing.expectEqual(@as(u32, 0x1a1a19), state.background);
     try feed(core, "\x1b]52;c;dHdv\x07");
     try std.testing.expectEqualStrings("one", state.clipboard.written());
     // Persisted indexes: the first and last bundled themes keep their places,
     // and an index past the list is rejected instead of falling back.
-    try std.testing.expect(c.zgtk_configure(core, 3, 0, 0, false, 3));
+    try std.testing.expect(c.zgtk_configure(core, 3, null, 0, 0, false, 3));
     try std.testing.expect(c.zgtk_render(core));
     try std.testing.expectEqual(@as(u32, 0x0c0c0c), state.background);
-    try std.testing.expect(c.zgtk_configure(core, 16, 0, 0, false, 3));
+    try std.testing.expect(c.zgtk_configure(core, 16, null, 0, 0, false, 3));
     try std.testing.expect(c.zgtk_render(core));
     try std.testing.expectEqual(@as(u32, 0x101318), state.background);
-    try std.testing.expect(!c.zgtk_configure(core, 17, 0, 0, false, 3));
+    try std.testing.expect(!c.zgtk_configure(core, 17, null, 0, 0, false, 3));
+    // Overrides replace only the colours they set.
+    var overrides: [19]i32 = @splat(-1);
+    overrides[1] = 0x123456;
+    try std.testing.expect(c.zgtk_configure(core, 3, &overrides, 0, 0, false, 3));
+    try std.testing.expect(c.zgtk_render(core));
+    try std.testing.expectEqual(@as(u32, 0x123456), state.background);
+    var colours: [19]u32 = undefined;
+    try std.testing.expect(c.zgtk_theme_colours(3, &colours));
+    try std.testing.expectEqual(@as(u32, 0x0c0c0c), colours[1]);
+    try std.testing.expect(!c.zgtk_theme_colours(17, &colours));
 }
 
 test "Linux command output copy is explicit, pane-local and never reuses an empty command" {
