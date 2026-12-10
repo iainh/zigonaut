@@ -161,7 +161,7 @@ with tempfile.TemporaryDirectory(prefix="zigonaut-settings-") as directory:
             wait_for(lambda: config.exists() and saved()["Settings"]["fontSize"] == "16", "automatic font persistence")
             wait_for(lambda: grid(original)[0] < 24 and grid(pane)[0] < 24, "live resize while preferences remain open")
             spin("Line height", 125)
-            spin("Terminal padding", 20)
+            spin("Horizontal padding", 20)
             combo("Colour scheme", 2)
             assert saved()["Settings"]["fontSize"] == "16"
             assert config.stat().st_mode & 0o777 == 0o600

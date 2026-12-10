@@ -75,21 +75,21 @@ fn imageSurface(cache: *c.ImageCache, image: *const c.TerminalImage) ?*c.cairo_s
     return surface;
 }
 
-export fn zgtk_images_draw(cache: *c.ImageCache, cr: *c.cairo_t, image: *const c.TerminalImage, padding: c_int, columns: c_int, rows: c_int, cell_width: c_int, cell_height: c_int) void {
+export fn zgtk_images_draw(cache: *c.ImageCache, cr: *c.cairo_t, image: *const c.TerminalImage, padding_left: c_int, padding_top: c_int, columns: c_int, rows: c_int, cell_width: c_int, cell_height: c_int) void {
     if (image.pixels == null or image.width == 0 or image.height == 0 or
         image.width > image_limit / 4 / image.height or
         image.length != @as(usize, image.width) * image.height * 4 or
         image.width > std.math.maxInt(c_int) or image.height > std.math.maxInt(c_int) or
         image.source_x > image.width or image.source_width > image.width - image.source_x or
         image.source_y > image.height or image.source_height > image.height - image.source_y) return;
-    const left = @as(f64, @floatFromInt(padding)) + @as(f64, @floatFromInt(image.viewport_col)) * @as(f64, @floatFromInt(cell_width)) + @as(f64, @floatFromInt(image.x_offset));
-    const top = @as(f64, @floatFromInt(padding)) + @as(f64, @floatFromInt(image.viewport_row)) * @as(f64, @floatFromInt(cell_height)) + @as(f64, @floatFromInt(image.y_offset));
+    const left = @as(f64, @floatFromInt(padding_left)) + @as(f64, @floatFromInt(image.viewport_col)) * @as(f64, @floatFromInt(cell_width)) + @as(f64, @floatFromInt(image.x_offset));
+    const top = @as(f64, @floatFromInt(padding_top)) + @as(f64, @floatFromInt(image.viewport_row)) * @as(f64, @floatFromInt(cell_height)) + @as(f64, @floatFromInt(image.y_offset));
     var quad: shared_image.Quad(f64) = undefined;
     if (shared_image.clippedQuad(f64, .{ .x = left, .y = top, .width = @floatFromInt(image.pixel_width), .height = @floatFromInt(image.pixel_height) }, .{ .x = @floatFromInt(image.source_x), .y = @floatFromInt(image.source_y), .width = @floatFromInt(image.source_width), .height = @floatFromInt(image.source_height) }, .{
-        .left = @floatFromInt(padding),
-        .top = @floatFromInt(padding),
-        .right = @as(f64, @floatFromInt(padding)) + @as(f64, @floatFromInt(columns)) * @as(f64, @floatFromInt(cell_width)),
-        .bottom = @as(f64, @floatFromInt(padding)) + @as(f64, @floatFromInt(rows)) * @as(f64, @floatFromInt(cell_height)),
+        .left = @floatFromInt(padding_left),
+        .top = @floatFromInt(padding_top),
+        .right = @as(f64, @floatFromInt(padding_left)) + @as(f64, @floatFromInt(columns)) * @as(f64, @floatFromInt(cell_width)),
+        .bottom = @as(f64, @floatFromInt(padding_top)) + @as(f64, @floatFromInt(rows)) * @as(f64, @floatFromInt(cell_height)),
     }, &quad) != .visible) return;
     const surface = imageSurface(cache, image) orelse return;
     c.cairo_save(cr);

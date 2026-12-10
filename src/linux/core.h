@@ -46,7 +46,7 @@ void zgtk_focus(TerminalCore *core, bool focused);
  * that encode no bytes. GTK owns Shift override and matching press lifetimes. */
 bool zgtk_mouse(TerminalCore *core, uint8_t action, uint8_t button,
                 int32_t x, int32_t y, uint32_t width, uint32_t height,
-                uint32_t cell_width, uint32_t cell_height, uint32_t padding,
+                uint32_t cell_width, uint32_t cell_height, uint32_t left, uint32_t top,
                 uint16_t modifiers, bool any_pressed);
 /* Borrowed NUL-terminated URI bytes, valid until the next hover or terminal mutation. Never
  * shell text. Shared link detection owns OSC8 precedence and scheme policy. */

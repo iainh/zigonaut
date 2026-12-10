@@ -18,4 +18,4 @@ typedef struct {
 bool zgtk_install_png_decoder(void);
 void zgtk_images_clear(ImageCache *cache);
 void zgtk_images_draw(ImageCache *cache, cairo_t *cr, const TerminalImage *image,
-                       int padding, int columns, int rows, int cell_width, int cell_height);
+                       int left, int top, int columns, int rows, int cell_width, int cell_height);
