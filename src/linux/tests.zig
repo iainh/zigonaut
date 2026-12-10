@@ -318,6 +318,41 @@ test "Linux holds synchronized output frames and releases abandoned holds" {
     try std.testing.expectEqualStrings("stuck!", state.first_row[0..6]);
 }
 
+test "Linux keyboard link hints label visible links and select by label" {
+    var state = Capture{};
+    defer state.deinit();
+    const core = c.zgtk_create(&state) orelse return error.InitFailed;
+    defer c.zgtk_destroy(core);
+    try std.testing.expect(c.zgtk_resize(core, 60, 4, 10, 19));
+    try std.testing.expectEqual(@as(usize, 0), c.zgtk_hints_begin(core));
+    try std.testing.expect(!c.zgtk_hints_active(core));
+    try feed(core, "see https://one.example/a\r\nand https://two.example/b");
+    const count = c.zgtk_hints_begin(core);
+    try std.testing.expectEqual(@as(usize, 2), count);
+    var column: u16 = 0;
+    var row: u16 = 0;
+    var label: [*c]const u8 = null;
+    var length: usize = 0;
+    var labels: [2][]const u8 = undefined;
+    for (0..count) |index| {
+        try std.testing.expect(c.zgtk_hint_label(core, index, &column, &row, &label, &length));
+        labels[index] = label[0..length];
+    }
+    try std.testing.expect(!std.mem.eql(u8, labels[0], labels[1]));
+    // Typing the first link's whole label selects that link.
+    var target: [*c]const u8 = null;
+    var result: u8 = 0;
+    for (labels[0]) |letter| result = c.zgtk_hints_key(core, letter, &target, &length);
+    try std.testing.expectEqual(@as(u8, 4), result);
+    try std.testing.expectEqualStrings("https://one.example/a", target[0..length]);
+    c.zgtk_hints_end(core);
+    try std.testing.expect(!c.zgtk_hints_active(core));
+    // Escape dismisses; a letter outside the alphabet is ignored.
+    _ = c.zgtk_hints_begin(core);
+    try std.testing.expectEqual(@as(u8, 0), c.zgtk_hints_key(core, 'z', &target, &length));
+    try std.testing.expectEqual(@as(u8, 2), c.zgtk_hints_key(core, 27, &target, &length));
+}
+
 test "Linux maps OSC 22 shapes to CSS cursor names" {
     var state = Capture{};
     defer state.deinit();

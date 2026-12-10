@@ -319,6 +319,7 @@ Plasma's; reports expire after 15 seconds without an update, as on macOS.
 | `Ctrl+Shift+V` / `Shift+Insert` | Paste using the terminal's bracketed-paste mode |
 | `Shift+Page Up` / `Shift+Page Down` | Scroll history |
 | `Ctrl+Shift+F` | Find in scrollback |
+| `Ctrl+Shift+U` / `Ctrl+Alt+Shift+U` | Label visible links; type a label to open / copy it |
 | `Enter` / `Shift+Enter` in Find | Next / previous match, wrapping at either end |
 | `Escape` in Find | Close Find and return to the terminal |
 | `Ctrl+Shift+Up` / `Ctrl+Shift+Down` | Move to the previous / next shell prompt |

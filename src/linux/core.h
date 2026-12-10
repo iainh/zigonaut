@@ -54,6 +54,15 @@ enum { SELECT_CELL, SELECT_WORD, SELECT_LINE, SELECT_WHITESPACE, SELECT_QUOTE, S
 bool zgtk_select(TerminalCore *core, uint16_t x, uint16_t y, bool begin, uint8_t unit, bool rectangle);
 void zgtk_select_clear(TerminalCore *core);
 bool zgtk_has_selection(TerminalCore *core);
+/* Keyboard link hints (Ctrl+Shift+U on Windows). begin returns how many links
+ * were labelled; key takes a lowercase letter, 27 (Escape) or 8 (Backspace)
+ * and returns 0 ignored, 1 changed, 2 cancelled, 3 no match, 4 selected. */
+size_t zgtk_hints_begin(TerminalCore *core);
+void zgtk_hints_end(TerminalCore *core);
+bool zgtk_hints_active(TerminalCore *core);
+uint8_t zgtk_hints_key(TerminalCore *core, uint8_t value, const char **target, size_t *length);
+bool zgtk_hint_label(TerminalCore *core, size_t index, uint16_t *column, uint16_t *row,
+                     const char **label, size_t *length);
 /* True when a selection was copied to the clipboard. */
 bool zgtk_copy(TerminalCore *core);
 bool zgtk_copy_last_command(TerminalCore *core);

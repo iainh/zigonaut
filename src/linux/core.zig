@@ -123,6 +123,8 @@ const Core = struct {
     clear_scene: bool = true,
     progress_value: u8 = 0,
     synchronized_output: shared.synchronized_output.Watchdog = .{},
+    hints: ?[]shared.hint.Candidate = null,
+    hint_interaction: shared.hint.Interaction = .{},
 
     fn clipboard(context: ?*anyopaque, operation: Terminal.ClipboardWriteOperation) Terminal.ClipboardWriteResult {
         const self: *Core = @ptrCast(@alignCast(context.?));
@@ -386,6 +388,7 @@ export fn zgtk_configure(core: *Core, theme: u8, scrollback: u32, intense: u8, c
 
 export fn zgtk_destroy(core: *Core) void {
     zgtk_clear_hover(core);
+    zgtk_hints_end(core);
     core.link_cache.deinit(allocator);
     core.search.deinit(allocator);
     core.search_cache.deinit(allocator);
@@ -619,6 +622,62 @@ export fn zgtk_mouse_shape(core: *Core) [*:0]const u8 {
             return name;
         },
     }
+}
+
+/// Keyboard link hints, as on Windows: label every visible link, then select
+/// one by typing its label. Returns the number of links labelled.
+export fn zgtk_hints_begin(core: *Core) usize {
+    zgtk_hints_end(core);
+    const candidates = core.terminal.linkHintsAlloc(allocator) catch return 0;
+    if (candidates.len == 0) {
+        shared.hint.deinitCandidates(allocator, candidates);
+        return 0;
+    }
+    core.hints = candidates;
+    core.hint_interaction = .{};
+    return candidates.len;
+}
+
+export fn zgtk_hints_end(core: *Core) void {
+    if (core.hints) |candidates| shared.hint.deinitCandidates(allocator, candidates);
+    core.hints = null;
+}
+
+export fn zgtk_hints_active(core: *Core) bool {
+    return core.hints != null;
+}
+
+/// value is a lowercase label letter, 27 for Escape or 8 for Backspace.
+/// Returns 0 ignored, 1 changed, 2 cancelled, 3 no match, 4 selected; on
+/// selection, target receives the link, valid until zgtk_hints_end.
+export fn zgtk_hints_key(core: *Core, value: u8, target: *[*]const u8, length: *usize) u8 {
+    const candidates = core.hints orelse return 0;
+    return switch (core.hint_interaction.key(candidates, value)) {
+        .ignored => 0,
+        .changed => 1,
+        .cancelled => 2,
+        .no_match => 3,
+        .selected => |index| blk: {
+            target.* = candidates[index].target.ptr;
+            length.* = candidates[index].target.len;
+            break :blk 4;
+        },
+    };
+}
+
+/// The untyped rest of a visible hint's label and its viewport cell, for
+/// drawing. False when the hint does not match what has been typed.
+export fn zgtk_hint_label(core: *Core, index: usize, column: *u16, row: *u16, label: *[*]const u8, length: *usize) bool {
+    const candidates = core.hints orelse return false;
+    if (index >= candidates.len) return false;
+    const candidate = &candidates[index];
+    const suffix = core.hint_interaction.visibleLabel(candidate.*) orelse return false;
+    if (suffix.length == 0) return false;
+    column.* = candidate.start_column;
+    row.* = candidate.row;
+    label.* = candidate.label[suffix.offset..].ptr;
+    length.* = suffix.length;
+    return true;
 }
 
 export fn zgtk_has_selection(core: *Core) bool {
