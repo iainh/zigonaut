@@ -101,7 +101,7 @@ extern fn zgtk_notify(?*anyopaque, [*]const u8, usize, [*]const u8, usize) void;
 extern fn zgtk_progress(?*anyopaque, bool, u8, u8) void;
 extern fn zgtk_begin_frame(?*anyopaque, u32, f32, bool) void;
 extern fn zgtk_shift_scene(?*anyopaque, i32, u16, u32) bool;
-extern fn zgtk_draw_background(?*anyopaque, u16, u16, u16, u32) void;
+extern fn zgtk_draw_background(?*anyopaque, u16, u16, u16, u32, bool) void;
 extern fn zgtk_draw_cell(?*anyopaque, u16, u16, u8, [*]const u8, usize, u32, u32, u32, u16) void;
 extern fn zgtk_draw_cursor(?*anyopaque, u16, u16, u8, u8, u32) void;
 
@@ -121,6 +121,9 @@ const Core = struct {
     link_cache: Terminal.LinkCache = .{},
     visual_dirty: bool = true,
     clear_scene: bool = true,
+    // Whether the row being replayed may extend its colours into the top or
+    // bottom padding: not shell prompts or rows with default backgrounds.
+    row_extends: bool = false,
     progress_value: u8 = 0,
     synchronized_output: shared.synchronized_output.Watchdog = .{},
     hints: ?[]shared.hint.Candidate = null,
@@ -204,6 +207,10 @@ const Core = struct {
         zgtk_begin_frame(self.host, colour(frame.background), frame.scroll_offset, self.clear_scene);
     }
 
+    pub fn rowMetadata(self: *Core, _: u16, metadata: Terminal.RowMetadata) void {
+        self.row_extends = !metadata.semantic_prompt and !metadata.never_extend_background;
+    }
+
     pub fn beginRow(self: *Core, y: u16) void {
         self.search_row = self.search_cursor.next(self.viewport_offset + y);
         // Paint the ordinary layer before any glyphs or highlights. This is
@@ -222,11 +229,11 @@ const Core = struct {
             };
             if (pending) |*span| {
                 if (shared.background_span.zigonaut_background_span_extend(span, &next) != 0) continue;
-                zgtk_draw_background(self.host, @intFromFloat(span.left), y, @intFromFloat(span.right - span.left), span.colour);
+                zgtk_draw_background(self.host, @intFromFloat(span.left), y, @intFromFloat(span.right - span.left), span.colour, self.row_extends);
             }
             pending = next;
         }
-        if (pending) |span| zgtk_draw_background(self.host, @intFromFloat(span.left), y, @intFromFloat(span.right - span.left), span.colour);
+        if (pending) |span| zgtk_draw_background(self.host, @intFromFloat(span.left), y, @intFromFloat(span.right - span.left), span.colour, self.row_extends);
     }
     pub fn endRow(_: *Core, _: u16) void {}
 

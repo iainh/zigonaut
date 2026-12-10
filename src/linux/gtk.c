@@ -38,6 +38,9 @@ typedef struct {
     gboolean rebuilding;
 } Layout;
 
+/* A colour span in the top or bottom padding; right < 0 reaches the pane edge. */
+typedef struct { double left, right; uint32_t colour; } Edge;
+
 /* One terminal/PTY session. A tab's Layout owns one or more sessions. */
 typedef struct {
     Layout *owner;
@@ -61,6 +64,9 @@ typedef struct {
     PangoLayout *layout;
     PangoFontDescription *font;
     GHashTable *text_layouts;
+    /* Colour spans the first and last rows extend into the top and bottom
+     * padding. They are drawn when compositing, outside the retained scene. */
+    GArray *edges[2];
     guint text_context_serial;
     TerminalCore *core;
     cairo_t *cr; /* Owned with the retained scene surface. */
@@ -143,6 +149,8 @@ bool zgtk_shift_scene(void *host, int32_t delta, uint16_t columns, uint32_t rows
     Tab *tab = host;
     int64_t scale = tab->scene_scale;
     int64_t left = tab->left * scale, top = tab->top * scale;
+    /* Moving rows would leave their padding extensions behind. */
+    if (settings.padding_colour) return false;
     int64_t width = columns * (int64_t)tab->cell_width * scale;
     int64_t height = rows * (int64_t)tab->cell_height * scale;
     int64_t shift = delta * (int64_t)tab->cell_height * scale;
@@ -167,11 +175,23 @@ bool zgtk_shift_scene(void *host, int32_t delta, uint16_t columns, uint32_t rows
 }
 
 void zgtk_draw_background(void *host, uint16_t x, uint16_t y, uint16_t columns,
-                          uint32_t background) {
+                          uint32_t background, bool extends) {
     Tab *tab = host;
+    double left = tab->left + x * tab->cell_width, right = left + columns * tab->cell_width;
+    double top = tab->top + y * tab->cell_height;
+    /* Extend edge cells sideways into the padding, and the first and last
+     * rows upward and downward unless they hold a prompt or default colours. */
+    gboolean first = x == 0, last = x + columns >= tab->columns;
+    if (settings.padding_colour && y < tab->rows) {
+        if (first) left = 0;
+        if (last) right = tab->scene_width;
+        GArray *edge = y == 0 ? tab->edges[0] : y + 1 == tab->rows ? tab->edges[1] : NULL;
+        if (edge && first) g_array_set_size(edge, 0);
+        if (edge && (extends || settings.padding_colour == 2))
+            g_array_append_val(edge, ((Edge){ left, last ? -1 : right, background }));
+    }
     colour(tab->cr, background, 1);
-    cairo_rectangle(tab->cr, tab->left + x * tab->cell_width,
-        tab->top + y * tab->cell_height, columns * tab->cell_width, tab->cell_height);
+    cairo_rectangle(tab->cr, left, top, right - left, tab->cell_height);
     cairo_fill(tab->cr);
 }
 
@@ -551,6 +571,8 @@ static void destroy_tab(gpointer data) {
     g_byte_array_unref(tab->pending);
     g_object_unref(tab->im);
     g_hash_table_unref(tab->text_layouts);
+    g_array_unref(tab->edges[0]);
+    g_array_unref(tab->edges[1]);
     g_object_unref(tab->layout);
     pango_font_description_free(tab->font);
     g_free(tab->title);
@@ -680,8 +702,20 @@ static void draw(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpoin
     colour(cr, tab->background, 1);
     cairo_paint(cr);
     cairo_save(cr);
-    cairo_rectangle(cr, tab->left, tab->top,
-                    tab->columns * tab->cell_width, tab->rows * tab->cell_height);
+    double grid_bottom = tab->top + tab->rows * tab->cell_height;
+    if (settings.padding_colour) {
+        for (int i = 0; i < 2; i++) for (guint j = 0; j < tab->edges[i]->len; j++) {
+            Edge *e = &g_array_index(tab->edges[i], Edge, j);
+            colour(cr, e->colour, 1);
+            cairo_rectangle(cr, e->left, i ? grid_bottom : 0, (e->right < 0 ? width : e->right) - e->left,
+                            i ? height - grid_bottom : tab->top);
+            cairo_fill(cr);
+        }
+        cairo_rectangle(cr, 0, tab->top, width, tab->rows * tab->cell_height);
+    } else {
+        cairo_rectangle(cr, tab->left, tab->top,
+                        tab->columns * tab->cell_width, tab->rows * tab->cell_height);
+    }
     cairo_clip(cr);
     /* Snap to physical pixels. Fraction-only events reuse the stationary scene:
      * no Pango shaping, cell drawing, image decoding or surface allocation. */
@@ -1327,6 +1361,7 @@ static void profile_tab_action(GSimpleAction *action, GVariant *parameter, gpoin
 
 static void apply_tab_settings(Tab *tab) {
     pango_font_description_set_family(tab->font, settings.font);
+    tab->repaint = TRUE; /* Padding colours live in the retained scene. */
     set_font(tab, settings.font_size);
     int theme = adw_style_manager_get_dark(adw_style_manager_get_default()) ? settings.dark_theme : settings.light_theme;
     if (!zgtk_configure(tab->core, theme, settings.palette, settings.scrollback, settings.intense,
@@ -1684,6 +1719,8 @@ static Tab *new_pane(Window *window, Layout *owner, uint64_t id, AdwTabPage *pag
     tab->layout = gtk_widget_create_pango_layout(tab->area, NULL);
     pango_layout_set_single_paragraph_mode(tab->layout, TRUE);
     tab->text_layouts = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_object_unref);
+    tab->edges[0] = g_array_new(FALSE, FALSE, sizeof(Edge));
+    tab->edges[1] = g_array_new(FALSE, FALSE, sizeof(Edge));
     tab->font = pango_font_description_new();
     tab->core = zgtk_create(tab);
     if (!tab->core) g_error("Unable to initialize terminal engine");

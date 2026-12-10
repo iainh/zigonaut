@@ -334,7 +334,10 @@ the theme's foreground, background, cursor and 16 ANSI colours; each override
 has a reset button that returns it to the theme colour. Horizontal and vertical
 padding are set separately, and **Content position** keeps the grid at the top
 left or centres it in each pane's leftover space. Files that still use the
-older single `padding` key apply it to both directions.
+older single `padding` key apply it to both directions. **Padding colour**
+fills the padding with the theme background, or extends the edge cells'
+colours into it. **Extend** skips the top and bottom padding next to shell
+prompts and rows with default-coloured cells; **Always extend** does not.
 Kitty images use the shared supported subset: in-memory RGBA and PNG transport,
 source crops, scaling and Unicode placeholders. Images composite above text and
 below the cursor, clipped to each pane's terminal grid; raw RGB-format images
