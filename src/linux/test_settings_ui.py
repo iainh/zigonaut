@@ -258,7 +258,7 @@ with tempfile.TemporaryDirectory(prefix="zigonaut-settings-") as directory:
             # Navigate the actual profile submenu to select Interactive.
             xdo("key", "F10")
             time.sleep(0.3)
-            xdo("key", "Down", "Down", "Down", "Right")
+            xdo("key", "Down", "Down", "Down", "Down", "Right")
             time.sleep(0.3)
             xdo("key", "Down", "Down", "Return")
             time.sleep(0.5)

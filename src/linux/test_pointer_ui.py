@@ -327,7 +327,7 @@ with tempfile.TemporaryDirectory(prefix="zigonaut-pointer-") as directory:
             title = subprocess.run(["xdotool", "getwindowname", window], capture_output=True, text=True).stdout.strip()
             xdo("mousedown", 1, "key", "F10")
             time.sleep(0.2)
-            xdo("key", "Home", "Down", "Return")
+            xdo("key", "Home", "Down", "Down", "Return")  # Move Tab to New Window.
             destination = []
 
             def transferred():

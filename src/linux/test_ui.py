@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory(prefix="zigonaut-gtk-") as directory:
                 destination = []
                 xdo("key", "F10")
                 time.sleep(0.1)
-                xdo("key", "Home", "Down", "Return")
+                xdo("key", "Home", "Down", "Down", "Return")  # Move Tab to New Window.
 
                 def find_destination():
                     result = subprocess.run(
@@ -315,7 +315,7 @@ with tempfile.TemporaryDirectory(prefix="zigonaut-gtk-") as directory:
             children.append(last_pane)
             xdo("key", "F10")
             time.sleep(0.1)
-            xdo("key", *(["Down"] * 5), "Return")  # Panes submenu.
+            xdo("key", *(["Down"] * 6), "Return")  # Panes submenu.
             time.sleep(0.1)
             xdo("key", *(["Down"] * 8), "Return")  # Back row, then Close Tab.
             assert app.wait(timeout=8) == 0
