@@ -240,6 +240,9 @@ directory; otherwise they use the tab's launch directory. An empty profile
 directory inherits the launcher's directory. Desktop-global shortcuts can reserve
 pane key combinations; use the pane menu actions or adjust desktop bindings.
 
+Closing a pane, tab or window asks first only when it would end a foreground
+job, a process other than the pane's shell, as on macOS.
+
 The main menu's **Move Tab to New Window** preserves every running shell, split
 ratio, focused/zoomed pane and open search in the tab.
 

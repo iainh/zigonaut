@@ -26,7 +26,7 @@ typedef struct {
     GMenu *tab_menu; /* Open tabs, rebuilt each time the context menu opens. */
     GMenuModel *menu; /* Terminal context menu: open tabs, then the main menu. */
     GtkWidget *header; /* Set only under window manager decorations, where one tab hides it. */
-    gboolean closing;
+    gboolean closing, close_confirmed;
     guint pane_keys[16];
 } Window;
 
@@ -1291,11 +1291,91 @@ static void close_tab_action(GSimpleAction *action, GVariant *parameter, gpointe
     AdwTabPage *page = adw_tab_view_get_selected_page(window->tabs);
     if (page) adw_tab_view_close_page(window->tabs, page);
 }
+/* As on macOS, closing asks first only when it would end a foreground job:
+ * a process group other than the pane's shell, which leads its own group. */
+static gboolean has_foreground_job(Tab *tab) {
+    if (tab->master < 0 || tab->child <= 0) return FALSE;
+    pid_t group = tcgetpgrp(tab->master);
+    return group > 0 && group != tab->child;
+}
+
+static guint layout_jobs(Layout *layout) {
+    guint jobs = 0;
+    for (guint i = 0; i < layout->panes->len; i++) jobs += has_foreground_job(g_ptr_array_index(layout->panes, i));
+    return jobs;
+}
+
+typedef struct {
+    GWeakRef window;
+    uint64_t serial; /* The pane to close, or 0. */
+    AdwTabPage *page; /* The page whose close is pending, or NULL. */
+} CloseRequest;
+
+static void close_pane(Window *window, Tab *pane);
+static void close_confirmed(GObject *object, GAsyncResult *result, gpointer data) {
+    CloseRequest *request = data;
+    gboolean confirmed = !g_strcmp0(adw_alert_dialog_choose_finish(ADW_ALERT_DIALOG(object), result), "close");
+    GtkWindow *gtk_window = g_weak_ref_get(&request->window);
+    Window *window = gtk_window ? g_object_get_data(G_OBJECT(gtk_window), "window") : NULL;
+    if (window && request->page) {
+        if (confirmed) {
+            Layout *layout = page_layout(request->page);
+            for (guint i = 0; i < layout->panes->len; i++) stop_session(g_ptr_array_index(layout->panes, i));
+        }
+        adw_tab_view_close_page_finish(window->tabs, request->page, confirmed);
+    } else if (window && confirmed && request->serial) {
+        /* Focus may have moved, or the pane closed, while the dialog was open. */
+        Tab *pane = NULL;
+        for (int i = 0; !pane && i < adw_tab_view_get_n_pages(window->tabs); i++) {
+            Layout *layout = page_layout(adw_tab_view_get_nth_page(window->tabs, i));
+            for (guint j = 0; !pane && j < layout->panes->len; j++) {
+                Tab *candidate = g_ptr_array_index(layout->panes, j);
+                if (candidate->serial == request->serial) pane = candidate;
+            }
+        }
+        if (pane) close_pane(window, pane);
+    } else if (window && confirmed) {
+        window->close_confirmed = TRUE;
+        gtk_window_close(window->window);
+    }
+    if (request->page) g_object_unref(request->page);
+    g_clear_object(&gtk_window);
+    g_weak_ref_clear(&request->window);
+    g_free(request);
+}
+
+static void confirm_close(Window *window, guint jobs, uint64_t serial, AdwTabPage *page) {
+    CloseRequest *request = g_new0(CloseRequest, 1);
+    g_weak_ref_init(&request->window, window->window);
+    request->serial = serial;
+    request->page = page ? g_object_ref(page) : NULL;
+    char *body = jobs == 1 ?
+        g_strdup("A foreground job is still running. Closing the terminal will terminate it.") :
+        g_strdup_printf("%u foreground jobs are still running. Closing these terminals will terminate them.", jobs);
+    AdwDialog *dialog = adw_alert_dialog_new(serial || page ? "Close Terminal?" : "Close Window?", body);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel", "close", "Close", NULL);
+    adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "close", ADW_RESPONSE_DESTRUCTIVE);
+    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    adw_alert_dialog_choose(ADW_ALERT_DIALOG(dialog), GTK_WIDGET(window->window), NULL, close_confirmed, request);
+    g_free(body);
+}
+
 static void close_pane_action(GSimpleAction *action, GVariant *parameter, gpointer data) {
     Tab *pane = selected_pane(data);
     if (!pane) return;
+    /* The last pane closes its tab, which asks through close-page. */
+    if (pane->owner->panes->len == 1) { close_tab_action(action, parameter, data); return; }
+    if (has_foreground_job(pane)) confirm_close(data, 1, pane->serial, NULL);
+    else close_pane(data, pane);
+}
+
+static void close_pane(Window *window, Tab *pane) {
     Layout *layout = pane->owner;
-    if (layout->panes->len == 1) { close_tab_action(action, parameter, data); return; }
+    if (layout->panes->len == 1) {
+        adw_tab_view_close_page(window->tabs, pane->page);
+        return;
+    }
     zgtk_layout_close(layout->tree, pane->id);
     stop_session(pane);
     /* Remove from the tree before releasing the widget-owned session. */
@@ -1365,9 +1445,15 @@ static void page_detached(AdwTabView *view, AdwTabPage *page, int position, gpoi
 }
 
 static gboolean close_page(AdwTabView *view, AdwTabPage *page, gpointer data) {
-    (void)view; (void)data;
-    /* Stop callbacks now: Adwaita can retain a closing page for animation. */
+    (void)view;
+    Window *window = data;
     Layout *layout = page_layout(page);
+    guint jobs = window->closing ? 0 : layout_jobs(layout);
+    if (jobs) {
+        confirm_close(window, jobs, 0, page);
+        return GDK_EVENT_STOP;
+    }
+    /* Stop callbacks now: Adwaita can retain a closing page for animation. */
     for (guint i = 0; i < layout->panes->len; i++) stop_session(g_ptr_array_index(layout->panes, i));
     return FALSE;
 }
@@ -1375,6 +1461,13 @@ static gboolean close_page(AdwTabView *view, AdwTabPage *page, gpointer data) {
 static gboolean close_window(GtkWindow *widget, gpointer data) {
     (void)widget;
     Window *window = data;
+    guint jobs = 0;
+    for (int i = 0; !window->close_confirmed && i < adw_tab_view_get_n_pages(window->tabs); i++)
+        jobs += layout_jobs(page_layout(adw_tab_view_get_nth_page(window->tabs, i)));
+    if (jobs) {
+        confirm_close(window, jobs, 0, NULL);
+        return TRUE;
+    }
     window->closing = TRUE;
     for (int i = 0; i < adw_tab_view_get_n_pages(window->tabs); i++) {
         AdwTabPage *page = adw_tab_view_get_nth_page(window->tabs, i);
