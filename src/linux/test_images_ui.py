@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory(prefix="zigonaut-images-") as directory:
     root = Path(directory)
     config = root / "config" / "zigonaut"
     config.mkdir(parents=True)
-    (config / "settings.ini").write_text("[Settings]\nversion=1\nfont=Monospace\nlightTheme=0\ndarkTheme=0\n"
+    (config / "settings.ini").write_text("[Settings]\nversion=1\nfont=Monospace\nlightTheme=0\ndarkTheme=0\nrandomizeTabBackground=0\n"
         "profileCount=1\ndefaultProfile=0\n[Profile 0]\nname=Default\nshell=/bin/sh\ncommand=\ndirectory=\n")
     env = dict(os.environ, SHELL="/bin/sh", PS1="", GDK_BACKEND="x11", GDK_SCALE="2",
                XDG_CONFIG_HOME=str(root / "config"), GTK_A11Y="none", G_DEBUG="fatal-warnings")

@@ -45,6 +45,7 @@ static const Field fields[] = {
     CHOICE("lightTheme", "Light terminal theme", light_theme, themes, GROUP_TEXT),
     CHOICE("darkTheme", "Dark terminal theme", dark_theme, themes, GROUP_TEXT),
     CHOICE("intenseText", "Intense text", intense, intense_styles, GROUP_TEXT),
+    FIELD("randomizeTabBackground", "Tint each pane's background", tint_panes, 0, 1, NULL, GROUP_TEXT),
     FIELD("systemDecorations", "Use window manager title bar (new windows)", system_decorations, 0, 1, NULL, GROUP_TEXT),
     FIELD("scrollback", "Scrollback lines", scrollback, 0, 1000000, NULL, GROUP_BEHAVIOUR),
     FIELD("columns", "Initial columns (new windows)", columns, 20, 500, NULL, GROUP_BEHAVIOUR),
@@ -66,7 +67,7 @@ void settings_defaults(Settings *s) {
     memset(s, 0, sizeof *s);
     g_strlcpy(s->font, "Monospace", sizeof s->font);
     s->font_size = 12; s->line_height = 100; s->padding_x = 8; s->padding_y = 8;
-    s->light_theme = 1; s->dark_theme = 2;
+    s->light_theme = 1; s->dark_theme = 2; s->tint_panes = 1;
     s->scrollback = 10000; s->columns = 80; s->rows = 24;
     s->clipboard_limit = 1048576;
     s->font_weight = 4; s->intense_weight = 7; /* Regular and Bold. */
