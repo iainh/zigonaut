@@ -464,8 +464,7 @@ fn buildLinux(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
         .file = b.path("src/linux/settings.c"),
         .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" },
     });
-    module.addAnonymousImport("fluent-light", .{ .root_source_file = b.path("themes/fluent-light.json") });
-    module.addAnonymousImport("fluent-dark", .{ .root_source_file = b.path("themes/fluent-dark.json") });
+    addLinuxThemes(b, module);
     module.linkSystemLibrary("libpng", .{ .use_pkg_config = .force });
     const exe = b.addExecutable(.{ .name = "zigonaut", .root_module = module });
     exe.step.dependOn(&dependencies.step);
@@ -498,8 +497,7 @@ fn buildLinux(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     tests.step.dependOn(&dependencies.step);
     tests.root_module.addImport("shared", shared_module);
     tests.root_module.addIncludePath(b.path("src/linux"));
-    tests.root_module.addAnonymousImport("fluent-light", .{ .root_source_file = b.path("themes/fluent-light.json") });
-    tests.root_module.addAnonymousImport("fluent-dark", .{ .root_source_file = b.path("themes/fluent-dark.json") });
+    addLinuxThemes(b, tests.root_module);
     configureGhostty(tests.root_module, ghostty);
     configureLinuxHeaders(tests.root_module, ghostty);
     tests.root_module.linkSystemLibrary("cairo", .{ .use_pkg_config = .force });
@@ -602,6 +600,11 @@ fn configureWindowsHeaders(module: *std.Build.Module) void {
     );
     headers.addIncludePath(module.owner.path("winui"));
     headers.addIncludePath(module.owner.path("src/windows"));
+}
+
+fn addLinuxThemes(b: *std.Build, module: *std.Build.Module) void {
+    for (@import("src/linux/themes.zig").names) |name|
+        module.addAnonymousImport(name, .{ .root_source_file = b.path(b.fmt("themes/{s}.json", .{name})) });
 }
 
 fn configureLinuxHeaders(module: *std.Build.Module, ghostty: *std.Build.Dependency) void {

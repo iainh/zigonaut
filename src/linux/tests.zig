@@ -566,6 +566,15 @@ test "Linux settings update live themes and enforce opt-in bounded clipboard wri
     try std.testing.expectEqual(@as(u32, 0x1a1a19), state.background);
     try feed(core, "\x1b]52;c;dHdv\x07");
     try std.testing.expectEqualStrings("one", state.clipboard.written());
+    // Persisted indexes: the first and last bundled themes keep their places,
+    // and an index past the list is rejected instead of falling back.
+    try std.testing.expect(c.zgtk_configure(core, 3, 0, 0, false, 3));
+    try std.testing.expect(c.zgtk_render(core));
+    try std.testing.expectEqual(@as(u32, 0x0c0c0c), state.background);
+    try std.testing.expect(c.zgtk_configure(core, 16, 0, 0, false, 3));
+    try std.testing.expect(c.zgtk_render(core));
+    try std.testing.expectEqual(@as(u32, 0x101318), state.background);
+    try std.testing.expect(!c.zgtk_configure(core, 17, 0, 0, false, 3));
 }
 
 test "Linux command output copy is explicit, pane-local and never reuses an empty command" {

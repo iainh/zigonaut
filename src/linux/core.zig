@@ -4,6 +4,7 @@ const Terminal = shared.terminal.Terminal;
 const allocator = std.heap.c_allocator;
 const native = @import("images.zig").c;
 const notification_max_bytes = 4096;
+const bundled_themes = @import("themes.zig").names;
 
 pub extern fn main(c_int, [*][*:0]u8) c_int;
 
@@ -189,7 +190,7 @@ const Core = struct {
             .remove => zgtk_progress(self.host, false, 0, 0),
             .report => |report| {
                 self.progress_value = report.value orelse if (report.state == .normal) 0 else self.progress_value;
-                zgtk_progress(self.host, true, @intFromEnum(report.state), self.progress_value);
+                zgtk_progress(self.host, true, @backingInt(report.state), self.progress_value);
             },
         }
     }
@@ -335,7 +336,7 @@ export fn zgtk_program_status(core: *Core, label: [*]u8, capacity: usize, genera
     if (text.ptr != label) @memcpy(label[0..length], text[0..length]);
     label[length] = 0;
     const record = store.selected() orelse return 0;
-    return @intFromEnum(record.state) + 1;
+    return @backingInt(record.state) + 1;
 }
 
 /// The shell exited: transient work ends, and so does any command in flight.
@@ -351,10 +352,10 @@ export fn zgtk_set_command_notifications(core: *Core, enabled: bool) void {
 export fn zgtk_configure(core: *Core, theme: u8, scrollback: u32, intense: u8, clipboard: bool, limit: u32) bool {
     zgtk_clear_hover(core);
     core.visual_dirty = true;
-    const palette = switch (theme) {
-        1 => shared.theme.parseJson(allocator, @embedFile("fluent-light")) catch return false,
-        2 => shared.theme.parseJson(allocator, @embedFile("fluent-dark")) catch return false,
-        else => shared.theme.rasmus,
+    if (theme > bundled_themes.len) return false;
+    const palette = if (theme == 0) shared.theme.rasmus else switch (theme - 1) {
+        inline 0...bundled_themes.len - 1 => |index| shared.theme.parseJson(allocator, @embedFile(bundled_themes[index])) catch return false,
+        else => unreachable,
     };
     core.terminal.setTheme(palette) catch return false;
     core.terminal.setScrollbackSize(scrollback) catch return false;
