@@ -73,6 +73,9 @@ typedef struct {
     guint reported_buttons;
     gboolean pointer_inside, selecting, rectangle, selection_moved;
     int selection_column, selection_row; /* Cell where the current drag began. */
+    uint8_t selection_unit;
+    guint click_count, autoscroll_source;
+    gint64 last_click_time;
     gboolean hover_present;
     int hover_column, hover_row;
 } Tab;
@@ -369,6 +372,7 @@ static void stop_session(Tab *tab) {
 static void destroy_tab(gpointer data) {
     Tab *tab = data;
     stop_session(tab);
+    g_clear_handle_id(&tab->autoscroll_source, g_source_remove);
     g_object_unref(tab->clipboard_read);
     zgtk_destroy(tab->core);
     zgtk_images_clear(&tab->images);
@@ -665,10 +669,15 @@ static void focus_leave(GtkEventControllerFocus *controller, gpointer data) {
     gtk_widget_queue_draw(tab->area);
 }
 
+static void pointer_cell(Tab *tab, double x, double y, int *column, int *row) {
+    *column = (int)CLAMP((x - settings.padding) / tab->cell_width, 0, tab->columns - 1);
+    *row = (int)CLAMP((y - settings.padding) / tab->cell_height + tab->scroll_offset,
+                      0, tab->rows - (tab->scroll_offset > 0 ? 0 : 1));
+}
+
 static void select_at(Tab *tab, double x, double y, bool begin) {
-    int column = (int)CLAMP((x - settings.padding) / tab->cell_width, 0, tab->columns - 1);
-    int row = (int)CLAMP((y - settings.padding) / tab->cell_height + tab->scroll_offset,
-                         0, tab->rows - (tab->scroll_offset > 0 ? 0 : 1));
+    int column, row;
+    pointer_cell(tab, x, y, &column, &row);
     if (begin) {
         tab->selection_column = column;
         tab->selection_row = row;
@@ -676,8 +685,46 @@ static void select_at(Tab *tab, double x, double y, bool begin) {
     } else if (column != tab->selection_column || row != tab->selection_row) {
         tab->selection_moved = TRUE;
     }
-    zgtk_select(tab->core, (uint16_t)column, (uint16_t)row, begin, tab->rectangle);
+    zgtk_select(tab->core, (uint16_t)column, (uint16_t)row, begin, tab->selection_unit, tab->rectangle);
     gtk_widget_queue_draw(tab->area);
+}
+
+static void stop_selection(Tab *tab) {
+    tab->selecting = FALSE;
+    g_clear_handle_id(&tab->autoscroll_source, g_source_remove);
+}
+
+/* While a drag selection is above or below the grid, scroll toward the
+ * pointer, faster the further away it is, and extend the selection. */
+static gboolean autoscroll(gpointer data) {
+    Tab *tab = data;
+    double top = settings.padding, bottom = settings.padding + tab->rows * tab->cell_height;
+    double distance = tab->pointer_y < top ? tab->pointer_y - top :
+                      tab->pointer_y >= bottom ? tab->pointer_y - bottom + 1 : 0;
+    if (distance == 0) return G_SOURCE_CONTINUE;
+    int rows = MIN((int)(fabs(distance) / tab->cell_height) + 1, 8);
+    zgtk_scroll(tab->core, distance < 0 ? -rows : rows);
+    select_at(tab, tab->pointer_x, CLAMP(tab->pointer_y, top, bottom - 1), false);
+    return G_SOURCE_CONTINUE;
+}
+
+/* Repeated clicks on one cell widen the selection, as on Windows: word
+ * (whitespace-delimited with Shift), then quoted text, then logical line. */
+static uint8_t click_unit(Tab *tab, double x, double y, GdkModifierType state) {
+    int column, row, interval;
+    pointer_cell(tab, x, y, &column, &row);
+    g_object_get(gtk_widget_get_settings(tab->area), "gtk-double-click-time", &interval, NULL);
+    gint64 now = g_get_monotonic_time();
+    gboolean repeat = tab->click_count && column == tab->selection_column && row == tab->selection_row &&
+                      now - tab->last_click_time <= (gint64)interval * 1000;
+    tab->click_count = repeat ? MIN(tab->click_count + 1, 4) : 1;
+    tab->last_click_time = now;
+    switch (tab->click_count) {
+    case 1: return SELECT_CELL;
+    case 2: return state & GDK_SHIFT_MASK ? SELECT_WHITESPACE : SELECT_WORD;
+    case 3: return SELECT_QUOTE;
+    default: return SELECT_LOGICAL_LINE;
+    }
 }
 static void clear_hover(Tab *tab) {
     zgtk_clear_hover(tab->core);
@@ -732,7 +779,7 @@ static void cancel_pointer(GtkWidget *widget, gpointer data) {
         tab->reported_buttons &= ~(1u << button);
         report_mouse(tab, 1, (uint8_t)button, 0);
     }
-    tab->selecting = FALSE;
+    stop_selection(tab);
     tab->pointer_inside = FALSE;
     clear_hover(tab);
 }
@@ -810,10 +857,12 @@ static gboolean pointer_button(GtkEventControllerLegacy *controller, GdkEvent *e
             report_mouse(tab, 1, (uint8_t)button, state);
         } else if (button == 1 && tab->selecting) {
             select_at(tab, to.x, to.y, false);
-            tab->selecting = FALSE;
-            /* Copy on select, but a plain click must not replace the clipboard
-             * with the single cell it selects. */
-            if (tab->selection_moved) zgtk_copy(tab->core);
+            stop_selection(tab);
+            /* Copy on select. A plain click selects nothing, so it neither
+             * leaves a highlighted cell nor replaces the clipboard. */
+            if (tab->selection_moved || tab->selection_unit != SELECT_CELL) zgtk_copy(tab->core);
+            else zgtk_select_clear(tab->core);
+            gtk_widget_queue_draw(tab->area);
         }
         return TRUE;
     }
@@ -838,9 +887,11 @@ static gboolean pointer_button(GtkEventControllerLegacy *controller, GdkEvent *e
         return TRUE;
     }
     if (button == 1) {
+        tab->selection_unit = click_unit(tab, to.x, to.y, state);
         tab->selecting = TRUE;
         tab->rectangle = (state & GDK_ALT_MASK) != 0;
         select_at(tab, to.x, to.y, true);
+        if (!tab->autoscroll_source) tab->autoscroll_source = g_timeout_add(33, autoscroll, tab);
     }
     return TRUE;
 }
