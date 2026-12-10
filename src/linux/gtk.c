@@ -104,6 +104,7 @@ static Tab *dragging_pane; /* The pane whose handle is being dragged. */
 static void new_tab(Window *window);
 static void new_profile_tab(Window *window, const Profile *profile, const char *directory);
 static Window *new_window(GtkApplication *app);
+static void update_translucency(Window *window);
 static void schedule_search(Tab *tab);
 static void rebuild_layout(Layout *layout);
 static void focus_layout(Layout *layout);
@@ -137,6 +138,20 @@ static void colour(cairo_t *cr, uint32_t rgb, double alpha) {
                           ((rgb >> 8) & 255) / 255., (rgb & 255) / 255., alpha);
 }
 
+/* As on Windows, opacity applies to the default background, and to coloured
+ * cells only when the user asks. Backgrounds replace pixels rather than
+ * blending, so translucent layers never accumulate in the retained scene. */
+static double background_alpha(uint32_t background) {
+    return (background & ZGTK_DEFAULT_BACKGROUND) || settings.opacity_cells ? settings.opacity / 100. : 1;
+}
+
+static void fill_background(cairo_t *cr, uint32_t background) {
+    colour(cr, background, background_alpha(background));
+    cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+    cairo_fill(cr);
+    cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+}
+
 void zgtk_begin_frame(void *host, uint32_t background, float scroll_offset, bool clear) {
     Tab *tab = host;
     tab->background = background;
@@ -144,8 +159,8 @@ void zgtk_begin_frame(void *host, uint32_t background, float scroll_offset, bool
     double pixels_per_row = tab->cell_height * tab->scene_scale;
     tab->scroll_offset = round(scroll_offset * pixels_per_row) / pixels_per_row;
     if (clear) {
-        colour(tab->cr, background, 1);
-        cairo_paint(tab->cr);
+        cairo_rectangle(tab->cr, 0, 0, tab->scene_width, tab->scene_height);
+        fill_background(tab->cr, background | ZGTK_DEFAULT_BACKGROUND);
     }
 }
 
@@ -194,9 +209,8 @@ void zgtk_draw_background(void *host, uint16_t x, uint16_t y, uint16_t columns,
         if (edge && (extends || settings.padding_colour == 2))
             g_array_append_val(edge, ((Edge){ left, last ? -1 : right, background }));
     }
-    colour(tab->cr, background, 1);
     cairo_rectangle(tab->cr, left, top, right - left, tab->cell_height);
-    cairo_fill(tab->cr);
+    fill_background(tab->cr, background);
 }
 
 /* Pango weights for the settings' Windows weight names, Thin to Black. */
@@ -704,17 +718,16 @@ static void draw(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpoin
         tab->scene_scale = scale;
     }
     if (!zgtk_render_retained(tab->core, force)) g_warning("Unable to render terminal");
-    colour(cr, tab->background, 1);
-    cairo_paint(cr);
+    cairo_rectangle(cr, 0, 0, width, height);
+    fill_background(cr, tab->background | ZGTK_DEFAULT_BACKGROUND);
     cairo_save(cr);
     double grid_bottom = tab->top + tab->rows * tab->cell_height;
     if (settings.padding_colour) {
         for (int i = 0; i < 2; i++) for (guint j = 0; j < tab->edges[i]->len; j++) {
             Edge *e = &g_array_index(tab->edges[i], Edge, j);
-            colour(cr, e->colour, 1);
             cairo_rectangle(cr, e->left, i ? grid_bottom : 0, (e->right < 0 ? width : e->right) - e->left,
                             i ? height - grid_bottom : tab->top);
-            cairo_fill(cr);
+            fill_background(cr, e->colour);
         }
         cairo_rectangle(cr, 0, tab->top, width, tab->rows * tab->cell_height);
     } else {
@@ -727,7 +740,9 @@ static void draw(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpoin
     double offset = round(tab->scroll_offset * tab->cell_height * scale) / scale;
     cairo_set_source_surface(cr, tab->scene, 0, -offset);
     cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_NEAREST);
+    cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE); /* The scene carries its own alpha. */
     cairo_paint(cr);
+    cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
     /* Link hint badges sit above the retained scene, black on amber as on Windows. */
     for (size_t i = 0; zgtk_hints_active(tab->core) && i < tab->hint_count; i++) {
         uint16_t column, row;
@@ -1404,6 +1419,7 @@ static void apply_settings(gpointer data) {
         Window *window = g_object_get_data(G_OBJECT(it->data), "window");
         if (!window) continue;
         update_profile_menu(window);
+        update_translucency(window);
         for (int i = 0; i < adw_tab_view_get_n_pages(window->tabs); i++) {
             Layout *layout = page_layout(adw_tab_view_get_nth_page(window->tabs, i));
             for (guint j = 0; j < layout->panes->len; j++)
@@ -2250,6 +2266,11 @@ static void header_pressed(GtkGestureClick *gesture, int n_press, double x, doub
         "window.toggle-maximized", NULL);
 }
 
+static void update_translucency(Window *window) {
+    if (settings.opacity < 100 || settings.opacity_cells) gtk_widget_add_css_class(GTK_WIDGET(window->window), "translucent");
+    else gtk_widget_remove_css_class(GTK_WIDGET(window->window), "translucent");
+}
+
 static Window *new_window(GtkApplication *app) {
     Window *window = g_new0(Window, 1);
     /* AdwApplicationWindow always draws its own frame. A plain GTK window lets
@@ -2258,6 +2279,7 @@ static Window *new_window(GtkApplication *app) {
     window->window = GTK_WINDOW(system_decorations ? gtk_application_window_new(app) :
                                                      adw_application_window_new(app));
     g_object_set_data_full(G_OBJECT(window->window), "window", window, g_free);
+    update_translucency(window);
     gtk_window_set_title(window->window, "Zigonaut");
     PangoLayout *measure = gtk_widget_create_pango_layout(GTK_WIDGET(window->window), "M");
     PangoFontDescription *font = pango_font_description_new();
@@ -2308,6 +2330,7 @@ static Window *new_window(GtkApplication *app) {
      * gesture skips tabs instead. */
     GtkWidget *header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     gtk_widget_add_css_class(header, "toolbar");
+    gtk_widget_add_css_class(header, "terminal-header");
     if (!system_decorations) {
         /* The header is the title bar only when the window draws its own. */
         gtk_widget_add_css_class(header, "titlebar");
@@ -2522,7 +2545,11 @@ int main(int argc, char **argv) {
         ".compact-tabs tabbar tabbox { padding-top: 0; padding-bottom: 0; min-height: 28px; }"
         ".compact-tabs tabbar tab { min-height: 24px; padding: 2px; }"
         ".compact-tabs button { min-height: 24px; min-width: 24px; padding: 2px; }"
-        ".pane-handle { border-radius: 999px; padding: 1px 10px; margin-top: 3px; }");
+        ".pane-handle { border-radius: 999px; padding: 1px 10px; margin-top: 3px; }"
+        /* Below full opacity the window lets the desktop show through the
+         * terminals, while the header keeps its usual solid colour. */
+        "window.translucent { background: transparent; }"
+        "window.translucent .terminal-header { background: var(--window-bg-color); }");
     gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(css),
         GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(css);

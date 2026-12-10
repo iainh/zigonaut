@@ -240,7 +240,8 @@ const Core = struct {
                 .right = @floatFromInt(x + @as(usize, if (occupancy == .wide) 2 else 1)),
                 .top = @floatFromInt(y),
                 .bottom = @floatFromInt(@as(u32, y) + 1),
-                .colour = colour(cell.background),
+                // Hosts draw the default background at the user's opacity.
+                .colour = colour(cell.background) | @as(u32, @intFromBool(cell.extension_flags.background_is_default)) << 24,
             };
             if (pending) |*span| {
                 if (shared.background_span.zigonaut_background_span_extend(span, &next) != 0) continue;
