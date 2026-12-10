@@ -590,7 +590,7 @@ export fn zgtk_mouse_tracking(core: *Core) bool {
     return core.terminal.mouseTracking();
 }
 
-export fn zgtk_mouse(core: *Core, action: u8, button: u8, x: i32, y: i32, width: u32, height: u32, cell_width: u32, cell_height: u32, padding: u32, modifiers: u16, any_pressed: bool) bool {
+export fn zgtk_mouse(core: *Core, action: u8, button: u8, x: i32, y: i32, width: u32, height: u32, cell_width: u32, cell_height: u32, left: u32, top: u32, modifiers: u16, any_pressed: bool) bool {
     if (action > 2 or button > 7 or !core.terminal.mouseTracking()) return false;
     var buffer: [128]u8 = undefined;
     const bytes = core.terminal.encodeMouse(@fromBackingInt(@intCast(action)), @fromBackingInt(@intCast(button)), .{ .x = x, .y = y }, modifiers, .{
@@ -598,10 +598,10 @@ export fn zgtk_mouse(core: *Core, action: u8, button: u8, x: i32, y: i32, width:
         .screen_height = height,
         .cell_width = cell_width,
         .cell_height = cell_height,
-        .padding_top = padding,
-        .padding_bottom = padding,
-        .padding_left = padding,
-        .padding_right = padding,
+        .padding_top = top,
+        .padding_bottom = height -| top -| @as(u32, core.terminal.rows) * cell_height,
+        .padding_left = left,
+        .padding_right = width -| left -| @as(u32, core.terminal.columns) * cell_width,
     }, any_pressed, &buffer) catch return true;
     zgtk_write(core.host, bytes.ptr, bytes.len);
     return true;

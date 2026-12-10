@@ -11,9 +11,9 @@ typedef struct {
 typedef struct {
     char font[256];
     char pipe_command[4096]; /* Empty copies command output instead of piping it. */
-    int font_size, line_height, padding, scheme, light_theme, dark_theme;
+    int font_size, line_height, padding_x, padding_y, scheme, light_theme, dark_theme;
     int scrollback, columns, rows, intense, clipboard, clipboard_limit, system_decorations;
-    int command_notifications, font_weight, intense_weight;
+    int command_notifications, font_weight, intense_weight, centred;
     int palette[ZGTK_PALETTE_SIZE]; /* 0xRRGGBB, or -1 to use the theme's colour. */
     int profile_count, default_profile;
     Profile profiles[ZGTK_MAX_PROFILES];

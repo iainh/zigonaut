@@ -108,7 +108,7 @@ export fn zgtk_draw_image(host: ?*anyopaque, image: *const c.TerminalImage) void
     state.last_image = image.*;
     const length = @min(image.length, state.image_pixels.len);
     @memcpy(state.image_pixels[0..length], image.pixels[0..length]);
-    if (state.cr) |cr| c.zgtk_images_draw(&state.cache, cr, image, 2, 8, 4, 10, 20);
+    if (state.cr) |cr| c.zgtk_images_draw(&state.cache, cr, image, 2, 2, 8, 4, 10, 20);
 }
 export fn zgtk_draw_cursor(_: ?*anyopaque, _: u16, _: u16, _: u8, _: u8, _: u32) void {}
 
@@ -122,21 +122,21 @@ test "Linux mouse ABI consumes tracking modes and uses padded current pixel geom
     const core = c.zgtk_create(&state) orelse return error.InitFailed;
     defer c.zgtk_destroy(core);
     try std.testing.expect(c.zgtk_resize(core, 30, 8, 10, 20));
-    try std.testing.expect(!c.zgtk_mouse(core, 0, 1, 42, 69, 320, 180, 10, 20, 7, 0, true));
+    try std.testing.expect(!c.zgtk_mouse(core, 0, 1, 42, 69, 320, 180, 10, 20, 7, 7, 0, true));
     try feed(core, "\x1b[?1000h\x1b[?1006h");
-    try std.testing.expect(c.zgtk_mouse(core, 0, 1, 42, 69, 320, 180, 10, 20, 7, 6, true));
-    try std.testing.expect(c.zgtk_mouse(core, 2, 1, 52, 89, 320, 180, 10, 20, 7, 0, true));
-    try std.testing.expect(c.zgtk_mouse(core, 1, 1, 52, 89, 320, 180, 10, 20, 7, 0, false));
+    try std.testing.expect(c.zgtk_mouse(core, 0, 1, 42, 69, 320, 180, 10, 20, 7, 7, 6, true));
+    try std.testing.expect(c.zgtk_mouse(core, 2, 1, 52, 89, 320, 180, 10, 20, 7, 7, 0, true));
+    try std.testing.expect(c.zgtk_mouse(core, 1, 1, 52, 89, 320, 180, 10, 20, 7, 7, 0, false));
     try feed(core, "\x1b[?1002h");
-    try std.testing.expect(c.zgtk_mouse(core, 2, 3, 62, 109, 320, 180, 10, 20, 7, 0, true));
-    try std.testing.expect(c.zgtk_mouse(core, 2, 0, 72, 129, 320, 180, 10, 20, 7, 0, false));
+    try std.testing.expect(c.zgtk_mouse(core, 2, 3, 62, 109, 320, 180, 10, 20, 7, 7, 0, true));
+    try std.testing.expect(c.zgtk_mouse(core, 2, 0, 72, 129, 320, 180, 10, 20, 7, 7, 0, false));
     try feed(core, "\x1b[?1003h");
-    try std.testing.expect(c.zgtk_mouse(core, 2, 0, 82, 149, 320, 180, 10, 20, 7, 0, false));
-    for (4..8) |button| try std.testing.expect(c.zgtk_mouse(core, 0, @intCast(button), 42, 69, 320, 180, 10, 20, 7, 0, false));
+    try std.testing.expect(c.zgtk_mouse(core, 2, 0, 82, 149, 320, 180, 10, 20, 7, 7, 0, false));
+    for (4..8) |button| try std.testing.expect(c.zgtk_mouse(core, 0, @intCast(button), 42, 69, 320, 180, 10, 20, 7, 7, 0, false));
     try std.testing.expectEqualStrings("\x1b[<24;4;4M\x1b[<0;5;5m\x1b[<34;6;6M\x1b[<35;8;8M\x1b[<64;4;4M\x1b[<65;4;4M\x1b[<66;4;4M\x1b[<67;4;4M", state.output.written());
     state.output.clearRetainingCapacity();
     try feed(core, "\x1b[?1016h");
-    try std.testing.expect(c.zgtk_mouse(core, 0, 2, 42, 69, 320, 180, 10, 20, 7, 0, true));
+    try std.testing.expect(c.zgtk_mouse(core, 0, 2, 42, 69, 320, 180, 10, 20, 7, 7, 0, true));
     try std.testing.expectEqualStrings("\x1b[<1;35;62M", state.output.written());
 }
 
@@ -467,7 +467,7 @@ test "Linux image compositor clips negative viewport rows and padding at nondefa
         .x_offset = 3,
         .y_offset = 5,
     };
-    c.zgtk_images_draw(&cache, cr, &image, 4, 3, 2, 13, 27);
+    c.zgtk_images_draw(&cache, cr, &image, 4, 4, 3, 2, 13, 27);
     try std.testing.expectEqual(@as(u32, 0xff0c5ad2), pixel(surface, 4, 4));
     try std.testing.expectEqual(@as(u32, 0xff0c5ad2), pixel(surface, 42, 57));
     for ([_][2]usize{ .{ 3, 4 }, .{ 4, 3 }, .{ 43, 30 }, .{ 20, 58 } }) |point|
@@ -476,11 +476,11 @@ test "Linux image compositor clips negative viewport rows and padding at nondefa
     c.zgtk_images_clear(&cache);
     var invisible = image;
     invisible.viewport_row = 3;
-    c.zgtk_images_draw(&cache, cr, &invisible, 4, 3, 2, 13, 27);
+    c.zgtk_images_draw(&cache, cr, &invisible, 4, 4, 3, 2, 13, 27);
     try std.testing.expectEqual(@as(usize, 0), cache.count);
-    c.zgtk_images_draw(&cache, cr, &image, 4, 3, 2, 13, 27);
+    c.zgtk_images_draw(&cache, cr, &image, 4, 4, 3, 2, 13, 27);
     invisible.generation = 2;
-    c.zgtk_images_draw(&cache, cr, &invisible, 4, 3, 2, 13, 27);
+    c.zgtk_images_draw(&cache, cr, &invisible, 4, 4, 3, 2, 13, 27);
     try std.testing.expectEqual(@as(usize, 1), cache.count);
     try std.testing.expectEqual(@as(u64, 1), cache.entries[0].generation);
 }

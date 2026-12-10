@@ -72,6 +72,7 @@ typedef struct {
     GByteArray *pending;
     GCancellable *clipboard_read;
     int master, columns, rows, cell_width, cell_height, font_size;
+    int left, top; /* Grid origin: padding plus any centring. */
     int text_offset; /* Centres the font's natural line in the cell, as on Windows. */
     gboolean copy_flash, repaint, hint_copies;
     size_t hint_count;
@@ -141,7 +142,7 @@ void zgtk_begin_frame(void *host, uint32_t background, float scroll_offset, bool
 bool zgtk_shift_scene(void *host, int32_t delta, uint16_t columns, uint32_t rows) {
     Tab *tab = host;
     int64_t scale = tab->scene_scale;
-    int64_t left = settings.padding * scale, top = settings.padding * scale;
+    int64_t left = tab->left * scale, top = tab->top * scale;
     int64_t width = columns * (int64_t)tab->cell_width * scale;
     int64_t height = rows * (int64_t)tab->cell_height * scale;
     int64_t shift = delta * (int64_t)tab->cell_height * scale;
@@ -169,8 +170,8 @@ void zgtk_draw_background(void *host, uint16_t x, uint16_t y, uint16_t columns,
                           uint32_t background) {
     Tab *tab = host;
     colour(tab->cr, background, 1);
-    cairo_rectangle(tab->cr, settings.padding + x * tab->cell_width,
-        settings.padding + y * tab->cell_height, columns * tab->cell_width, tab->cell_height);
+    cairo_rectangle(tab->cr, tab->left + x * tab->cell_width,
+        tab->top + y * tab->cell_height, columns * tab->cell_width, tab->cell_height);
     cairo_fill(tab->cr);
 }
 
@@ -217,7 +218,7 @@ void zgtk_draw_cell(void *host, uint16_t x, uint16_t y, uint8_t columns,
     /* Ordinary spans were painted before this row's glyphs; the background
      * colour is only needed for a copy flash. */
     Tab *tab = host;
-    double left = settings.padding + x * tab->cell_width, top = settings.padding + y * tab->cell_height;
+    double left = tab->left + x * tab->cell_width, top = tab->top + y * tab->cell_height;
     double width = columns * tab->cell_width;
     cairo_t *cr = tab->cr;
     cairo_save(cr);
@@ -247,14 +248,14 @@ void zgtk_draw_cell(void *host, uint16_t x, uint16_t y, uint8_t columns,
 
 void zgtk_draw_image(void *host, const TerminalImage *image) {
     Tab *tab = host;
-    zgtk_images_draw(&tab->images, tab->cr, image, settings.padding,
+    zgtk_images_draw(&tab->images, tab->cr, image, tab->left, tab->top,
                      tab->columns, tab->rows + 1, tab->cell_width, tab->cell_height);
 }
 
 void zgtk_draw_cursor(void *host, uint16_t x, uint16_t y, uint8_t columns,
                       uint8_t style, uint32_t rgb) {
     Tab *tab = host;
-    double left = settings.padding + x * tab->cell_width, top = settings.padding + y * tab->cell_height;
+    double left = tab->left + x * tab->cell_width, top = tab->top + y * tab->cell_height;
     double width = columns * tab->cell_width, height = tab->cell_height;
     GdkRectangle location = { (int)left, (int)(top - tab->scroll_offset * tab->cell_height), (int)width, (int)height };
     gtk_im_context_set_cursor_location(tab->im, &location);
@@ -636,8 +637,17 @@ static void resize(GtkDrawingArea *area, int width, int height, gpointer data) {
     (void)area;
     Tab *tab = data;
     clear_hover(tab);
-    int columns = CLAMP((width - 2 * settings.padding) / tab->cell_width, 1, 65535);
-    int rows = CLAMP((height - 2 * settings.padding) / tab->cell_height, 1, 65535);
+    int columns = CLAMP((width - 2 * settings.padding_x) / tab->cell_width, 1, 65535);
+    int rows = CLAMP((height - 2 * settings.padding_y) / tab->cell_height, 1, 65535);
+    /* Centred content splits the leftover space evenly, as on macOS and Windows. */
+    int left = settings.centred ? MAX(settings.padding_x, (width - columns * tab->cell_width) / 2) : settings.padding_x;
+    int top = settings.centred ? MAX(settings.padding_y, (height - rows * tab->cell_height) / 2) : settings.padding_y;
+    if (left != tab->left || top != tab->top) {
+        tab->left = left;
+        tab->top = top;
+        tab->repaint = TRUE; /* The retained scene is drawn at the old origin. */
+        gtk_widget_queue_draw(tab->area);
+    }
     if (columns == tab->columns && rows == tab->rows) return;
     if (!zgtk_resize(tab->core, (uint16_t)columns, (uint16_t)rows,
                        (uint32_t)tab->cell_width, (uint32_t)tab->cell_height)) return;
@@ -670,7 +680,7 @@ static void draw(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpoin
     colour(cr, tab->background, 1);
     cairo_paint(cr);
     cairo_save(cr);
-    cairo_rectangle(cr, settings.padding, settings.padding,
+    cairo_rectangle(cr, tab->left, tab->top,
                     tab->columns * tab->cell_width, tab->rows * tab->cell_height);
     cairo_clip(cr);
     /* Snap to physical pixels. Fraction-only events reuse the stationary scene:
@@ -685,8 +695,8 @@ static void draw(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpoin
         const char *label;
         size_t length;
         if (!zgtk_hint_label(tab->core, i, &column, &row, &label, &length)) continue;
-        double left = settings.padding + column * tab->cell_width;
-        double top = settings.padding + row * tab->cell_height - offset;
+        double left = tab->left + column * tab->cell_width;
+        double top = tab->top + row * tab->cell_height - offset;
         colour(cr, 0xffc400, 1);
         cairo_rectangle(cr, left, top, (double)length * tab->cell_width, tab->cell_height);
         cairo_fill(cr);
@@ -882,7 +892,7 @@ static gboolean key_pressed(GtkEventControllerKey *controller, guint keyval,
     if ((state & GDK_SHIFT_MASK) && keyval == GDK_KEY_Insert) { paste(tab); return TRUE; }
     if ((state & GDK_CONTROL_MASK) && keyval == GDK_KEY_Insert) { copy_selection(tab); return TRUE; }
     if (keyval == GDK_KEY_Menu || ((state & GDK_SHIFT_MASK) && keyval == GDK_KEY_F10)) {
-        show_menu(tab, settings.padding, settings.padding);
+        show_menu(tab, tab->left, tab->top);
         return TRUE;
     }
     /* Ctrl+1 to Ctrl+9 select a tab by position, as on Windows. */
@@ -972,8 +982,8 @@ static void focus_leave(GtkEventControllerFocus *controller, gpointer data) {
 }
 
 static void pointer_cell(Tab *tab, double x, double y, int *column, int *row) {
-    *column = (int)CLAMP((x - settings.padding) / tab->cell_width, 0, tab->columns - 1);
-    *row = (int)CLAMP((y - settings.padding) / tab->cell_height + tab->scroll_offset,
+    *column = (int)CLAMP((x - tab->left) / tab->cell_width, 0, tab->columns - 1);
+    *row = (int)CLAMP((y - tab->top) / tab->cell_height + tab->scroll_offset,
                       0, tab->rows - (tab->scroll_offset > 0 ? 0 : 1));
 }
 
@@ -1000,7 +1010,7 @@ static void stop_selection(Tab *tab) {
  * pointer, faster the further away it is, and extend the selection. */
 static gboolean autoscroll(gpointer data) {
     Tab *tab = data;
-    double top = settings.padding, bottom = settings.padding + tab->rows * tab->cell_height;
+    double top = tab->top, bottom = tab->top + tab->rows * tab->cell_height;
     double distance = tab->pointer_y < top ? tab->pointer_y - top :
                       tab->pointer_y >= bottom ? tab->pointer_y - bottom + 1 : 0;
     if (distance == 0) return G_SOURCE_CONTINUE;
@@ -1039,7 +1049,7 @@ static void clear_hover(Tab *tab) {
 
 static const char *link_at_pointer(Tab *tab, GdkModifierType state) {
     if (!tab->pointer_inside || !(state & GDK_CONTROL_MASK) || (state & GDK_SHIFT_MASK)) return NULL;
-    double x = tab->pointer_x - settings.padding, y = tab->pointer_y - settings.padding;
+    double x = tab->pointer_x - tab->left, y = tab->pointer_y - tab->top;
     if (x < 0 || y < 0 || x >= tab->columns * tab->cell_width || y >= tab->rows * tab->cell_height) return NULL;
     size_t length = 0;
     const char *bytes = zgtk_link_at(tab->core, (uint16_t)(x / tab->cell_width),
@@ -1050,8 +1060,8 @@ static const char *link_at_pointer(Tab *tab, GdkModifierType state) {
 static void update_hover(Tab *tab, GdkModifierType state) {
     const char *uri = link_at_pointer(tab, state);
     if (uri) {
-        const int column = (int)((tab->pointer_x - settings.padding) / tab->cell_width);
-        const int row = (int)((tab->pointer_y - settings.padding) / tab->cell_height + tab->scroll_offset);
+        const int column = (int)((tab->pointer_x - tab->left) / tab->cell_width);
+        const int row = (int)((tab->pointer_y - tab->top) / tab->cell_height + tab->scroll_offset);
         if (!tab->hover_present || tab->hover_column != column || tab->hover_row != row ||
             g_strcmp0(gtk_widget_get_tooltip_text(tab->area), uri) != 0) {
             tab->hover_present = TRUE;
@@ -1068,7 +1078,7 @@ static void update_hover(Tab *tab, GdkModifierType state) {
 static gboolean report_mouse(Tab *tab, uint8_t action, uint8_t button, GdkModifierType state) {
     return zgtk_mouse(tab->core, action, button, (int32_t)tab->pointer_x, (int32_t)tab->pointer_y,
         (uint32_t)gtk_widget_get_width(tab->area), (uint32_t)gtk_widget_get_height(tab->area),
-        (uint32_t)tab->cell_width, (uint32_t)tab->cell_height, (uint32_t)settings.padding,
+        (uint32_t)tab->cell_width, (uint32_t)tab->cell_height, (uint32_t)tab->left, (uint32_t)tab->top,
         modifiers(state), tab->reported_buttons != 0);
 }
 
@@ -1777,7 +1787,7 @@ static void divider_position(GObject *object, GParamSpec *property, gpointer dat
      * pointer, keyboard and accessibility handling for the divider. */
     Tab *focused = pane_by_id(divider->layout, zgtk_layout_focused(divider->layout->tree));
     int cell = divider->vertical ? focused->cell_height : focused->cell_width;
-    int padding = 2 * settings.padding;
+    int padding = 2 * (divider->vertical ? settings.padding_y : settings.padding_x);
     position = padding + ((MAX(0, position - padding) + cell / 2) / cell) * cell;
     position = CLAMP(position, MAX(1, extent / 10), MAX(1, extent * 9 / 10));
     divider->ratio = (uint16_t)CLAMP((int64_t)position * 65535 / extent, 1, 65534);
@@ -2207,8 +2217,8 @@ static Window *new_window(GtkApplication *app) {
     if (gtk_widget_get_visible(header))
         gtk_widget_measure(header, GTK_ORIENTATION_VERTICAL, -1, NULL, &header_height, NULL, NULL);
     gtk_widget_set_size_request(content,
-        settings.columns * width + 2 * settings.padding,
-        settings.rows * ((height * settings.line_height + 99) / 100) + 2 * settings.padding +
+        settings.columns * width + 2 * settings.padding_x,
+        settings.rows * ((height * settings.line_height + 99) / 100) + 2 * settings.padding_y +
             header_height);
     int window_width, window_height;
     gtk_widget_measure(GTK_WIDGET(window->window), GTK_ORIENTATION_HORIZONTAL, -1, &window_width, NULL, NULL, NULL);

@@ -331,7 +331,10 @@ not yet include a screen-reader text interface.
 Settings cover the supported Linux subset, not Windows backdrop materials.
 **Settings > Appearance** chooses regular and bold font weights and can override
 the theme's foreground, background, cursor and 16 ANSI colours; each override
-has a reset button that returns it to the theme colour.
+has a reset button that returns it to the theme colour. Horizontal and vertical
+padding are set separately, and **Content position** keeps the grid at the top
+left or centres it in each pane's leftover space. Files that still use the
+older single `padding` key apply it to both directions.
 Kitty images use the shared supported subset: in-memory RGBA and PNG transport,
 source crops, scaling and Unicode placeholders. Images composite above text and
 below the cursor, clipped to each pane's terminal grid; raw RGB-format images

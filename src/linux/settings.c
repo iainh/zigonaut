@@ -22,6 +22,7 @@ static const char *const themes[] = {
     "Ottosson Dark", "Solarized Dark", "Merino Light", "Alpine Milk", "Buttercream Diner",
     "Coastal Linen", "Nocturne Rose", "Oxblood Library", "Petrol Lagoon", "Phosphor Archive",
     "Polar Aurora", NULL };
+static const char *const positions[] = { "Top left", "Centred", NULL };
 static const char *const intense_styles[] = { "Bold and bright", "Bold", "Bright", NULL };
 /* The Windows weight names; gtk.c maps each to its Pango weight. */
 static const char *const weights[] = {
@@ -34,7 +35,9 @@ static const Field fields[] = {
     CHOICE("fontWeight", "Font weight", font_weight, weights, GROUP_TEXT),
     CHOICE("intenseWeight", "Bold text weight", intense_weight, weights, GROUP_TEXT),
     FIELD("lineHeight", "Line height (%)", line_height, 75, 200, NULL, GROUP_TEXT),
-    FIELD("padding", "Terminal padding (pixels)", padding, 0, 64, NULL, GROUP_TEXT),
+    FIELD("paddingX", "Horizontal padding (pixels)", padding_x, 0, 64, NULL, GROUP_TEXT),
+    FIELD("paddingY", "Vertical padding (pixels)", padding_y, 0, 64, NULL, GROUP_TEXT),
+    CHOICE("contentPosition", "Content position", centred, positions, GROUP_TEXT),
     CHOICE("colourScheme", "Colour scheme", scheme, schemes, GROUP_TEXT),
     CHOICE("lightTheme", "Light terminal theme", light_theme, themes, GROUP_TEXT),
     CHOICE("darkTheme", "Dark terminal theme", dark_theme, themes, GROUP_TEXT),
@@ -59,7 +62,7 @@ static const char *const palette_titles[ZGTK_PALETTE_SIZE] = {
 void settings_defaults(Settings *s) {
     memset(s, 0, sizeof *s);
     g_strlcpy(s->font, "Monospace", sizeof s->font);
-    s->font_size = 12; s->line_height = 100; s->padding = 8;
+    s->font_size = 12; s->line_height = 100; s->padding_x = 8; s->padding_y = 8;
     s->light_theme = 1; s->dark_theme = 2;
     s->scrollback = 10000; s->columns = 80; s->rows = 24;
     s->clipboard_limit = 1048576;
@@ -142,6 +145,9 @@ gboolean settings_load(Settings *s, GError **error) {
     if (!local && version != 1) invalid(&local, "Unsupported settings version.");
     if (!local) read_string(file, "Settings", "font", next->font, sizeof next->font, &local);
     if (!local) read_string(file, "Settings", "pipeCommandOutput", next->pipe_command, sizeof next->pipe_command, &local);
+    /* Files from before separate horizontal and vertical padding. */
+    if (!local && g_key_file_has_key(file, "Settings", "padding", NULL))
+        next->padding_x = next->padding_y = g_key_file_get_integer(file, "Settings", "padding", &local);
     for (guint i = 0; !local && i < G_N_ELEMENTS(fields); i++) {
         const Field *f = &fields[i];
         if (g_key_file_has_key(file, "Settings", f->key, NULL))
