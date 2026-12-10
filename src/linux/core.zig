@@ -638,6 +638,14 @@ export fn zgtk_copy(core: *Core) bool {
     return true;
 }
 
+/// The latest OSC 133 command's plain output in a malloc'd buffer the host
+/// frees, or null when none is available.
+export fn zgtk_last_command_output(core: *Core, length: *usize) ?[*]u8 {
+    const text = (core.terminal.lastCommandOutputAlloc(allocator) catch return null) orelse return null;
+    length.* = text.len;
+    return text.ptr;
+}
+
 export fn zgtk_copy_last_command(core: *Core) bool {
     const text = (core.terminal.lastCommandOutputAlloc(allocator) catch return false) orelse return false;
     defer allocator.free(text);

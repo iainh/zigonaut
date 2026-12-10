@@ -57,6 +57,8 @@ bool zgtk_has_selection(TerminalCore *core);
 /* True when a selection was copied to the clipboard. */
 bool zgtk_copy(TerminalCore *core);
 bool zgtk_copy_last_command(TerminalCore *core);
+/* The latest command's output, which the caller frees with free(); NULL when none. */
+char *zgtk_last_command_output(TerminalCore *core, size_t *length);
 
 /* The same layout model used by Windows. IDs are local to a tab. GTK owns
  * session lifetimes and native widgets; the tree owns topology and focus. */

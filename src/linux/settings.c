@@ -62,6 +62,7 @@ static gboolean invalid(GError **error, const char *message) {
 
 static gboolean validate(const Settings *s, GError **error) {
     if (!*s->font || !g_utf8_validate(s->font, -1, NULL)) return invalid(error, "Enter a font family.");
+    if (!g_utf8_validate(s->pipe_command, -1, NULL)) return invalid(error, "The output command is not UTF-8.");
     for (guint i = 0; i < G_N_ELEMENTS(fields); i++) {
         const Field *f = &fields[i];
         int value = *(const int *)((const char *)s + f->offset);
@@ -117,6 +118,7 @@ gboolean settings_load(Settings *s, GError **error) {
     int version = g_key_file_get_integer(file, "Settings", "version", &local);
     if (!local && version != 1) invalid(&local, "Unsupported settings version.");
     if (!local) read_string(file, "Settings", "font", next->font, sizeof next->font, &local);
+    if (!local) read_string(file, "Settings", "pipeCommandOutput", next->pipe_command, sizeof next->pipe_command, &local);
     for (guint i = 0; !local && i < G_N_ELEMENTS(fields); i++) {
         const Field *f = &fields[i];
         if (g_key_file_has_key(file, "Settings", f->key, NULL))
@@ -146,6 +148,7 @@ gboolean settings_save(const Settings *s, GError **error) {
     GKeyFile *file = g_key_file_new();
     g_key_file_set_integer(file, "Settings", "version", 1);
     g_key_file_set_string(file, "Settings", "font", s->font);
+    g_key_file_set_string(file, "Settings", "pipeCommandOutput", s->pipe_command);
     for (guint i = 0; i < G_N_ELEMENTS(fields); i++) {
         const Field *f = &fields[i];
         g_key_file_set_integer(file, "Settings", f->key, *(const int *)((const char *)s + f->offset));
@@ -177,7 +180,7 @@ typedef struct {
     void (*applied)(gpointer);
     gpointer data;
     AdwDialog *dialog;
-    GtkWidget *font, *controls[G_N_ELEMENTS(fields)];
+    GtkWidget *font, *pipe_command, *controls[G_N_ELEMENTS(fields)];
     GtkWidget *names[ZGTK_MAX_PROFILES], *shells[ZGTK_MAX_PROFILES];
     GtkWidget *commands[ZGTK_MAX_PROFILES], *directories[ZGTK_MAX_PROFILES];
     AdwPreferencesGroup *groups[ZGTK_MAX_PROFILES];
@@ -304,6 +307,7 @@ static void changed(GtkWidget *widget, gpointer data) {
     Settings *s = g_new0(Settings, 1);
     GError *error = NULL;
     collect(e->font, s->font, sizeof s->font, &error);
+    if (!error) collect(e->pipe_command, s->pipe_command, sizeof s->pipe_command, &error);
     for (guint i = 0; i < G_N_ELEMENTS(fields); i++) {
         GtkWidget *control = e->controls[i];
         *(int *)((char *)s + fields[i].offset) = fields[i].choices ? (int)adw_combo_row_get_selected(ADW_COMBO_ROW(control)) :
@@ -396,6 +400,12 @@ void settings_present(GtkWindow *parent, Settings *settings, void (*applied)(gpo
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), f->title);
         adw_preferences_group_add(i < 8 ? look : behaviour, row);
     }
+    AdwPreferencesGroup *integration = ADW_PREFERENCES_GROUP(adw_preferences_group_new());
+    adw_preferences_group_set_title(integration, "Shell integration");
+    adw_preferences_group_set_description(integration, "Copy Last Command Output (Ctrl+Shift+G) sends the output to this command on standard input, run with /bin/sh -c in the pane's reported directory. Leave it empty to copy the output.");
+    adw_preferences_page_add(terminal, integration);
+    e->pipe_command = entry(integration, "Output command", settings->pipe_command);
+    g_signal_connect(e->pipe_command, "changed", G_CALLBACK(changed), e);
     AdwPreferencesGroup *profiles = ADW_PREFERENCES_GROUP(adw_preferences_group_new());
     adw_preferences_group_set_title(profiles, "New sessions");
     adw_preferences_group_set_description(profiles, "The default opens at startup and with Ctrl+Shift+T. Choose other profiles from New Tab with Profile in the main menu. Commands run through the selected shell with -c; an empty command starts it with -i. Existing sessions never restart.");

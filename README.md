@@ -275,6 +275,9 @@ Nested shells are not automatically injected.
 focused pane's latest OSC 133 command, without the prompt, command line or text
 styles. It leaves the clipboard unchanged when no output is available. This
 explicit copy works regardless of the terminal clipboard-write permission.
+Set **Output command** under Settings > Terminal to send the output to a
+command's standard input instead, as on Windows and macOS. Zigonaut runs it
+with `/bin/sh -c` in the pane's OSC 7 directory and skips output over 4 MiB.
 **New Window** (`Ctrl+Shift+N`) starts an independent default-profile session.
 
 Desktop notifications from OSC 9 and OSC 777 appear while no Zigonaut window
@@ -321,8 +324,8 @@ Plasma's; reports expire after 15 seconds without an update, as on macOS.
 
 This is an initial frontend, not feature parity with Windows or macOS. It does
 not yet include a screen-reader text interface.
-Settings cover the supported Linux subset, not Windows backdrop materials,
-palette overrides or output piping.
+Settings cover the supported Linux subset, not Windows backdrop materials or
+palette overrides.
 Kitty images use the shared supported subset: in-memory RGBA and PNG transport,
 source crops, scaling and Unicode placeholders. Images composite above text and
 below the cursor, clipped to each pane's terminal grid; raw RGB-format images
