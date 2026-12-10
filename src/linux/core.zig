@@ -3,6 +3,7 @@ const shared = @import("shared");
 const Terminal = shared.terminal.Terminal;
 const allocator = std.heap.c_allocator;
 const native = @import("images.zig").c;
+const notification_max_bytes = 4096;
 
 pub extern fn main(c_int, [*][*:0]u8) c_int;
 
@@ -94,6 +95,8 @@ export fn zgtk_layout_nodes(layout: *PaneLayout, nodes: [*]PaneNode, capacity: u
 extern fn zgtk_write(?*anyopaque, [*]const u8, usize) void;
 extern fn zgtk_title(?*anyopaque, [*]const u8, usize) void;
 extern fn zgtk_clipboard(?*anyopaque, [*]const u8, usize) void;
+extern fn zgtk_bell(?*anyopaque) void;
+extern fn zgtk_notify(?*anyopaque, [*]const u8, usize, [*]const u8, usize) void;
 extern fn zgtk_begin_frame(?*anyopaque, u32, f32, bool) void;
 extern fn zgtk_shift_scene(?*anyopaque, i32, u16, u32) bool;
 extern fn zgtk_draw_background(?*anyopaque, u16, u16, u16, u32) void;
@@ -161,6 +164,19 @@ const Core = struct {
     fn title(context: ?*anyopaque, bytes: []const u8) void {
         const self: *Core = @ptrCast(@alignCast(context.?));
         zgtk_title(self.host, bytes.ptr, bytes.len);
+    }
+
+    fn bell(context: ?*anyopaque) void {
+        const self: *Core = @ptrCast(@alignCast(context.?));
+        zgtk_bell(self.host);
+    }
+
+    /// OSC 9/777 and command completion. The same size bound as macOS keeps a
+    /// program from flooding the desktop with large payloads.
+    fn notify(context: ?*anyopaque, heading: []const u8, body: []const u8) void {
+        const self: *Core = @ptrCast(@alignCast(context.?));
+        if (heading.len + body.len > notification_max_bytes) return;
+        zgtk_notify(self.host, heading.ptr, heading.len, body.ptr, body.len);
     }
 
     pub fn beginFrame(self: *Core, frame: Terminal.Frame) void {
@@ -272,7 +288,19 @@ export fn zgtk_create(host: ?*anyopaque) ?*Core {
         zgtk_destroy(core);
         return null;
     };
+    core.terminal.setBell(Core.bell, core) catch {
+        zgtk_destroy(core);
+        return null;
+    };
+    core.terminal.setDesktopNotification(Core.notify, core) catch {
+        zgtk_destroy(core);
+        return null;
+    };
     return core;
+}
+
+export fn zgtk_set_command_notifications(core: *Core, enabled: bool) void {
+    core.terminal.setCommandNotifications(enabled);
 }
 
 export fn zgtk_configure(core: *Core, theme: u8, scrollback: u32, intense: u8, clipboard: bool, limit: u32) bool {

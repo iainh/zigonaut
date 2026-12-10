@@ -25,12 +25,16 @@ const Capture = struct {
     background_spans: usize = 0,
     background_columns: usize = 0,
     scroll_offset: f32 = 0,
+    bells: usize = 0,
+    notifications: usize = 0,
+    notification: std.Io.Writer.Allocating = .init(std.testing.allocator),
 
     fn deinit(self: *Capture) void {
         c.zgtk_images_clear(&self.cache);
         self.output.deinit();
         self.clipboard.deinit();
         self.title.deinit();
+        self.notification.deinit();
     }
 };
 
@@ -46,6 +50,15 @@ export fn zgtk_title(host: ?*anyopaque, bytes: [*]const u8, length: usize) void 
 }
 export fn zgtk_clipboard(host: ?*anyopaque, bytes: [*]const u8, length: usize) void {
     capture(host).clipboard.writer.writeAll(bytes[0..length]) catch unreachable;
+}
+export fn zgtk_bell(host: ?*anyopaque) void {
+    capture(host).bells += 1;
+}
+export fn zgtk_notify(host: ?*anyopaque, title: [*]const u8, title_length: usize, body: [*]const u8, body_length: usize) void {
+    const state = capture(host);
+    state.notifications += 1;
+    state.notification.clearRetainingCapacity();
+    state.notification.writer.print("{s}|{s}", .{ title[0..title_length], body[0..body_length] }) catch unreachable;
 }
 export fn zgtk_begin_frame(host: ?*anyopaque, background: u32, scroll_offset: f32, _: bool) void {
     capture(host).background = background;
@@ -228,6 +241,28 @@ test "Linux repeated-click selection units and cleared clicks" {
     c.zgtk_copy(core);
     try std.testing.expectEqualStrings("", state.clipboard.written());
     try std.testing.expect(!c.zgtk_select(core, 0, 0, true, 99, false));
+}
+
+test "Linux forwards the bell and bounded OSC 9 and 777 desktop notifications" {
+    var state = Capture{};
+    defer state.deinit();
+    const core = c.zgtk_create(&state) orelse return error.InitFailed;
+    defer c.zgtk_destroy(core);
+    try feed(core, "\x07");
+    try std.testing.expectEqual(@as(usize, 1), state.bells);
+    try feed(core, "\x1b]9;Build finished\x07");
+    try std.testing.expectEqual(@as(usize, 1), state.notifications);
+    try std.testing.expectEqualStrings("|Build finished", state.notification.written());
+    try feed(core, "\x1b]777;notify;Tests;All passed\x07");
+    try std.testing.expectEqual(@as(usize, 2), state.notifications);
+    try std.testing.expectEqualStrings("Tests|All passed", state.notification.written());
+    // An OSC 9 notification is not a bell, and oversized payloads are dropped.
+    try std.testing.expectEqual(@as(usize, 1), state.bells);
+    var large: [4200]u8 = @splat('x');
+    @memcpy(large[0..4], "\x1b]9;");
+    large[large.len - 1] = 0x07;
+    try feed(core, &large);
+    try std.testing.expectEqual(@as(usize, 2), state.notifications);
 }
 
 fn pixel(surface: *c.cairo_surface_t, x: usize, y: usize) u32 {

@@ -273,6 +273,13 @@ styles. It leaves the clipboard unchanged when no output is available. This
 explicit copy works regardless of the terminal clipboard-write permission.
 **New Window** (`Ctrl+Shift+N`) starts an independent default-profile session.
 
+Desktop notifications from OSC 9 and OSC 777 appear while no Zigonaut window
+is active; activating one brings its window, tab and pane forward. Enable
+**Notify when long commands finish** in Settings for alerts when an OSC 133
+command lasting at least five seconds finishes in an unfocused pane. The
+terminal bell asks the desktop to beep and marks a tab you cannot see as
+needing attention until you select it.
+
 | Linux shortcut | Action |
 | --- | --- |
 | `Ctrl+Shift+T` | Open a tab |
@@ -303,7 +310,7 @@ explicit copy works regardless of the terminal clipboard-write permission.
 This is an initial frontend, not feature parity with Windows or macOS. It does
 not yet include a screen-reader text interface.
 Settings cover the supported Linux subset, not Windows backdrop materials,
-palette overrides, notifications or output piping.
+palette overrides or output piping.
 Kitty images use the shared supported subset: in-memory RGBA and PNG transport,
 source crops, scaling and Unicode placeholders. Images composite above text and
 below the cursor, clipped to each pane's terminal grid; raw RGB-format images

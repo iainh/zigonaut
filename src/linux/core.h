@@ -11,6 +11,9 @@ TerminalCore *zgtk_create(void *host);
 bool zgtk_configure(TerminalCore *core, uint8_t theme, uint32_t scrollback,
                     uint8_t intense, bool clipboard, uint32_t clipboard_limit);
 void zgtk_destroy(TerminalCore *core);
+/* Notify through zgtk_notify when an OSC 133 command lasting at least five
+ * seconds finishes in an unfocused pane. Off by default. */
+void zgtk_set_command_notifications(TerminalCore *core, bool enabled);
 void zgtk_feed(TerminalCore *core, const char *bytes, size_t length);
 bool zgtk_resize(TerminalCore *core, uint16_t columns, uint16_t rows,
                   uint32_t cell_width, uint32_t cell_height);
@@ -83,6 +86,9 @@ bool zgtk_navigate_prompt(TerminalCore *core, bool forward);
 void zgtk_write(void *host, const char *bytes, size_t length);
 void zgtk_title(void *host, const char *bytes, size_t length);
 void zgtk_clipboard(void *host, const char *bytes, size_t length);
+void zgtk_bell(void *host);
+/* Title and body are borrowed bytes from the terminal, not necessarily UTF-8. */
+void zgtk_notify(void *host, const char *title, size_t title_length, const char *body, size_t body_length);
 void zgtk_begin_frame(void *host, uint32_t background, float scroll_offset, bool clear);
 bool zgtk_shift_scene(void *host, int32_t delta, uint16_t columns, uint32_t rows);
 void zgtk_draw_background(void *host, uint16_t x, uint16_t y, uint16_t columns, uint32_t background);

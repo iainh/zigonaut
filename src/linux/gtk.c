@@ -42,6 +42,8 @@ typedef struct {
 typedef struct {
     Layout *owner;
     uint64_t id;
+    uint64_t serial; /* Unique in the process; notifications name their pane by it. */
+    gint64 last_bell;
     char *title;
     Window *window;
     GApplication *application;
@@ -260,6 +262,39 @@ void zgtk_clipboard(void *host, const char *bytes, size_t length) {
     Tab *tab = host;
     char *text = g_strndup(bytes, length);
     gdk_clipboard_set_text(gtk_widget_get_clipboard(tab->area), text);
+    g_free(text);
+}
+
+static gboolean pane_visible(Tab *tab) {
+    return gtk_window_is_active(tab->window->window) && adw_tab_page_get_selected(tab->page);
+}
+
+/* Like Windows, a bell sounds at most every 100 ms. A tab the user cannot
+ * see is marked as needing attention until it is selected. */
+void zgtk_bell(void *host) {
+    Tab *tab = host;
+    gint64 now = g_get_monotonic_time();
+    if (now - tab->last_bell < 100000) return;
+    tab->last_bell = now;
+    GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(tab->window->window));
+    if (surface) gdk_surface_beep(surface);
+    if (!pane_visible(tab)) adw_tab_page_set_needs_attention(tab->page, TRUE);
+}
+
+/* As on macOS, notifications appear only while no Zigonaut window is active;
+ * the focused window is already in view. Activating one focuses its pane. */
+void zgtk_notify(void *host, const char *title, size_t title_length, const char *body, size_t body_length) {
+    Tab *tab = host;
+    for (GList *it = gtk_application_get_windows(GTK_APPLICATION(tab->application)); it; it = it->next)
+        if (gtk_window_is_active(it->data)) return;
+    char *heading = title_length ? g_utf8_make_valid(title, (gssize)title_length) : g_strdup(tab->title);
+    char *text = g_utf8_make_valid(body, (gssize)body_length);
+    GNotification *notification = g_notification_new(*heading ? heading : "Zigonaut");
+    g_notification_set_body(notification, text);
+    g_notification_set_default_action_and_target(notification, "app.activate-pane", "t", tab->serial);
+    g_application_send_notification(tab->application, NULL, notification);
+    g_object_unref(notification);
+    g_free(heading);
     g_free(text);
 }
 
@@ -1018,6 +1053,7 @@ static void apply_tab_settings(Tab *tab) {
     if (!zgtk_configure(tab->core, theme, settings.scrollback, settings.intense,
                         settings.clipboard, settings.clipboard_limit))
         adw_toast_overlay_add_toast(tab->window->toasts, adw_toast_new("Unable to apply terminal settings"));
+    zgtk_set_command_notifications(tab->core, settings.command_notifications);
     schedule_search(tab);
     gtk_widget_queue_draw(tab->area);
 }
@@ -1101,6 +1137,7 @@ static void switched(AdwTabView *view, GParamSpec *property, gpointer data) {
     Window *window = data;
     AdwTabPage *page = adw_tab_view_get_selected_page(view);
     if (page) {
+        adw_tab_page_set_needs_attention(page, FALSE);
         focus_layout(page_layout(page));
         gtk_window_set_title(window->window, adw_tab_page_get_title(page));
     }
@@ -1211,7 +1248,9 @@ fail:
 }
 
 static Tab *new_pane(Window *window, Layout *owner, uint64_t id, AdwTabPage *page) {
+    static uint64_t next_serial = 1;
     Tab *tab = g_new0(Tab, 1);
+    tab->serial = next_serial++;
     tab->owner = owner;
     tab->id = id;
     tab->page = page;
@@ -1523,6 +1562,37 @@ static gboolean pane_shortcut(GtkEventControllerLegacy *controller, GdkEvent *ev
     return TRUE;
 }
 
+/* A notification's pane may have moved windows or closed since it was sent;
+ * a closed pane leaves nothing to activate. */
+static void activate_pane(GSimpleAction *action, GVariant *parameter, gpointer data) {
+    (void)action;
+    uint64_t serial = g_variant_get_uint64(parameter);
+    for (GList *it = gtk_application_get_windows(GTK_APPLICATION(data)); it; it = it->next) {
+        Window *window = g_object_get_data(G_OBJECT(it->data), "window");
+        if (!window) continue;
+        for (int i = 0; i < adw_tab_view_get_n_pages(window->tabs); i++) {
+            AdwTabPage *page = adw_tab_view_get_nth_page(window->tabs, i);
+            Layout *layout = page_layout(page);
+            for (guint j = 0; j < layout->panes->len; j++) {
+                Tab *tab = g_ptr_array_index(layout->panes, j);
+                if (tab->serial != serial) continue;
+                zgtk_layout_focus(layout->tree, tab->id);
+                adw_tab_view_set_selected_page(window->tabs, page);
+                rebuild_layout(layout); /* Shows the pane if another one was zoomed. */
+                gtk_window_present(window->window);
+                return;
+            }
+        }
+    }
+}
+
+static void window_active(GtkWindow *gtk_window, GParamSpec *property, gpointer data) {
+    (void)property;
+    Window *window = data;
+    AdwTabPage *page = adw_tab_view_get_selected_page(window->tabs);
+    if (page && gtk_window_is_active(gtk_window)) adw_tab_page_set_needs_attention(page, FALSE);
+}
+
 static void about(GSimpleAction *action, GVariant *parameter, gpointer data) {
     (void)action; (void)parameter;
     GtkWindow *parent = gtk_application_get_active_window(GTK_APPLICATION(data));
@@ -1630,6 +1700,7 @@ static Window *new_window(GtkApplication *app) {
     g_signal_connect(window->tabs, "close-page", G_CALLBACK(close_page), window);
     g_signal_connect(window->tabs, "create-window", G_CALLBACK(create_window), window);
     g_signal_connect(window->window, "close-request", G_CALLBACK(close_window), window);
+    g_signal_connect(window->window, "notify::is-active", G_CALLBACK(window_active), window);
     GtkEventController *pane_keys = gtk_event_controller_legacy_new();
     gtk_event_controller_set_propagation_phase(pane_keys, GTK_PHASE_CAPTURE);
     g_signal_connect(pane_keys, "event", G_CALLBACK(pane_shortcut), window);
@@ -1855,7 +1926,10 @@ int main(int argc, char **argv) {
     gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(css),
         GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(css);
-    const GActionEntry actions[] = { { .name = "about", .activate = about } };
+    const GActionEntry actions[] = {
+        { .name = "about", .activate = about },
+        { .name = "activate-pane", .activate = activate_pane, .parameter_type = "t" },
+    };
     g_action_map_add_action_entries(G_ACTION_MAP(app), actions, G_N_ELEMENTS(actions), app);
     const char *new_tab_keys[] = { "<Control><Shift>t", NULL };
     const char *new_window_keys[] = { "<Control><Shift>n", NULL };

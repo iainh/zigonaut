@@ -10,6 +10,7 @@ typedef struct {
     char font[256];
     int font_size, line_height, padding, scheme, light_theme, dark_theme;
     int scrollback, columns, rows, intense, clipboard, clipboard_limit, system_decorations;
+    int command_notifications;
     int profile_count, default_profile;
     Profile profiles[ZGTK_MAX_PROFILES];
 } Settings;
