@@ -284,11 +284,13 @@ explicit copy works regardless of the terminal clipboard-write permission.
 | `Ctrl+Alt+Shift+Arrow` | Move nearest divider by 5% |
 | `Ctrl+Alt+=` | Equalize pane sizes |
 | `Ctrl+Shift+Enter` | Toggle focused-pane zoom |
-| `Ctrl+Page Up` / `Ctrl+Page Down` | Switch tabs |
+| `Ctrl+Page Up` / `Ctrl+Page Down`, `Ctrl+Tab` / `Ctrl+Shift+Tab` | Switch tabs |
+| `Ctrl+1`–`Ctrl+9` | Select the tab at that position |
 | `Ctrl+Shift+Page Up` / `Ctrl+Shift+Page Down` | Reorder the current tab |
 | `F10` | Open the main menu |
+| `Menu` / `Shift+F10` | Open the terminal context menu |
 | `Ctrl+,` | Open Settings |
-| `Ctrl+Shift+C` | Copy selected text |
+| `Ctrl+Shift+C` / `Ctrl+Insert` | Copy selected text |
 | `Ctrl+Shift+V` / `Shift+Insert` | Paste using the terminal's bracketed-paste mode |
 | `Shift+Page Up` / `Shift+Page Down` | Scroll history |
 | `Ctrl+Shift+F` | Find in scrollback |

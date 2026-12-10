@@ -491,6 +491,10 @@ export fn zgtk_select(core: *Core, x: u16, y: u16, begin: bool, unit: u8, rectan
     return true;
 }
 
+export fn zgtk_has_selection(core: *Core) bool {
+    return core.terminal.hasSelection();
+}
+
 export fn zgtk_select_clear(core: *Core) void {
     core.terminal.endSelectionAnchor();
     core.terminal.setSelection(null) catch {};
