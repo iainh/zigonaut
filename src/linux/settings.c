@@ -54,6 +54,7 @@ static const Field fields[] = {
     FIELD("rows", "Initial rows (new windows)", rows, 5, 200, NULL, GROUP_BEHAVIOUR),
     FIELD("terminalClipboardWrites", "Allow terminal clipboard writes", clipboard, 0, 1, NULL, GROUP_BEHAVIOUR),
     FIELD("clipboardLimit", "Clipboard write limit (bytes)", clipboard_limit, 1, 16777216, NULL, GROUP_BEHAVIOUR),
+    FIELD("holdOnExit", "Keep panes open after the shell exits", hold_on_exit, 0, 1, NULL, GROUP_BEHAVIOUR),
     FIELD("commandNotifications", "Notify when long commands finish", command_notifications, 0, 1, NULL, GROUP_BEHAVIOUR),
 };
 /* Keys in the [Palette] group and their labels, in the order of Settings.palette. */

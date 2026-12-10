@@ -51,7 +51,13 @@ typedef struct {
     uint8_t progress_state, progress_value, status;
     uint64_t status_generation;
     char *status_label;
-    char *title;
+    char *title; /* The program's own title (OSC 0/2), or NULL. */
+    char *process; /* Foreground process name, the fallback title. */
+    const char *status_title; /* "Shell exited" or "Shell failed" overrides both. */
+    pid_t process_group;
+    guint title_source;
+    /* A pane closes once its output has ended and its shell exited cleanly. */
+    gboolean output_ended, child_done, child_succeeded;
     Window *window;
     GApplication *application;
     GtkWidget *area, *content;
@@ -305,12 +311,15 @@ void zgtk_draw_cursor(void *host, uint16_t x, uint16_t y, uint8_t columns,
     if (style == 3) cairo_stroke(tab->cr); else cairo_fill(tab->cr);
 }
 
-void zgtk_title(void *host, const char *bytes, size_t length) {
-    Tab *tab = host;
-    char *text = g_utf8_make_valid(bytes, (gssize)MIN(length, 1024));
-    g_free(tab->title);
-    tab->title = g_strdup(text);
-    if (!tab->page || tab->id != zgtk_layout_focused(tab->owner->tree)) { g_free(text); return; }
+/* As on macOS: the program's own title, else the foreground process name. */
+static const char *pane_title(Tab *tab) {
+    return tab->status_title ? tab->status_title : tab->title ? tab->title :
+           tab->process ? tab->process : "Terminal";
+}
+
+static void show_title(Tab *tab) {
+    if (!tab->page || tab->id != zgtk_layout_focused(tab->owner->tree)) return;
+    const char *text = pane_title(tab);
     /* Tab titles are plain text; the tooltip property, unlike the title,
      * accepts markup and must be escaped. */
     adw_tab_page_set_title(tab->page, text);
@@ -318,7 +327,44 @@ void zgtk_title(void *host, const char *bytes, size_t length) {
     adw_tab_page_set_tooltip(tab->page, escaped);
     g_free(escaped);
     if (adw_tab_page_get_selected(tab->page)) gtk_window_set_title(tab->window->window, text);
-    g_free(text);
+}
+
+void zgtk_title(void *host, const char *bytes, size_t length) {
+    Tab *tab = host;
+    g_free(tab->title);
+    /* An empty title hands the tab back to the process name. */
+    tab->title = length ? g_utf8_make_valid(bytes, (gssize)MIN(length, 1024)) : NULL;
+    show_title(tab);
+}
+
+/* The PTY's foreground process group leader names the running program. Its
+ * name is reread when the group changes, or on force after Enter, which
+ * also catches a program that execs another in place. */
+static void refresh_process(Tab *tab, gboolean force) {
+    pid_t group = tab->master >= 0 ? tcgetpgrp(tab->master) : -1;
+    if (group == tab->process_group && !force) return;
+    tab->process_group = group;
+    char *name = NULL;
+    if (group > 0) {
+        char path[64];
+        g_snprintf(path, sizeof path, "/proc/%d/comm", (int)group);
+        if (g_file_get_contents(path, &name, NULL, NULL)) {
+            g_strchomp(name);
+            if (!*name || !g_utf8_validate(name, -1, NULL)) g_clear_pointer(&name, g_free);
+        }
+    }
+    if (!g_strcmp0(name, tab->process)) { g_free(name); return; }
+    g_free(tab->process);
+    tab->process = name;
+    show_title(tab);
+}
+
+/* A command started with Enter takes the foreground shortly afterwards. */
+static gboolean refresh_process_later(gpointer data) {
+    Tab *tab = data;
+    tab->title_source = 0;
+    refresh_process(tab, TRUE);
+    return G_SOURCE_REMOVE;
 }
 
 void zgtk_clipboard(void *host, const char *bytes, size_t length) {
@@ -351,7 +397,7 @@ void zgtk_notify(void *host, const char *title, size_t title_length, const char 
     Tab *tab = host;
     for (GList *it = gtk_application_get_windows(GTK_APPLICATION(tab->application)); it; it = it->next)
         if (gtk_window_is_active(it->data)) return;
-    char *heading = title_length ? g_utf8_make_valid(title, (gssize)title_length) : g_strdup(tab->title);
+    char *heading = title_length ? g_utf8_make_valid(title, (gssize)title_length) : g_strdup(pane_title(tab));
     char *text = g_utf8_make_valid(body, (gssize)body_length);
     GNotification *notification = g_notification_new(*heading ? heading : "Zigonaut");
     g_notification_set_body(notification, text);
@@ -492,6 +538,33 @@ static void watch_synchronized_output(Tab *tab) {
     if (delay > 0) tab->synchronized_source = g_timeout_add((guint)delay, synchronized_timeout, tab);
 }
 
+static void close_pane(Window *window, Tab *pane);
+
+/* Closing runs from idle, outside the PTY and child-watch callbacks. The
+ * pane may have moved to another window, or closed, in between. */
+static gboolean close_exited_later(gpointer data) {
+    uint64_t serial = *(uint64_t *)data;
+    g_free(data);
+    for (GList *it = gtk_application_get_windows(GTK_APPLICATION(g_application_get_default())); it; it = it->next) {
+        Window *window = g_object_get_data(G_OBJECT(it->data), "window");
+        for (int i = 0; window && i < adw_tab_view_get_n_pages(window->tabs); i++) {
+            Layout *layout = page_layout(adw_tab_view_get_nth_page(window->tabs, i));
+            for (guint j = 0; j < layout->panes->len; j++) {
+                Tab *pane = g_ptr_array_index(layout->panes, j);
+                if (pane->serial == serial) { close_pane(window, pane); return G_SOURCE_REMOVE; }
+            }
+        }
+    }
+    return G_SOURCE_REMOVE;
+}
+
+/* As on Windows, a pane whose shell exits closes unless the user keeps it.
+ * A failed shell stays open so its last output, often an error, is readable. */
+static void close_exited(Tab *tab) {
+    if (!tab->output_ended || !tab->child_done || !tab->child_succeeded || settings.hold_on_exit) return;
+    g_idle_add(close_exited_later, g_memdup2(&tab->serial, sizeof tab->serial));
+}
+
 static gboolean read_output(gint fd, GIOCondition condition, gpointer data) {
     Tab *tab = data;
     char buffer[16384];
@@ -517,21 +590,27 @@ static gboolean read_output(gint fd, GIOCondition condition, gpointer data) {
     if (tab->page && !adw_tab_page_get_selected(tab->page)) adw_tab_page_set_needs_attention(tab->page, TRUE);
     watch_synchronized_output(tab);
     update_status(tab);
+    refresh_process(tab, FALSE);
     if (!ended) return G_SOURCE_CONTINUE;
     tab->read_source = 0;
     if (tab->write_source) { g_source_remove(tab->write_source); tab->write_source = 0; }
     close(tab->master);
     tab->master = -1;
-    zgtk_title(tab, "Shell exited", strlen("Shell exited"));
+    tab->status_title = "Shell exited";
+    show_title(tab);
+    tab->output_ended = TRUE;
+    close_exited(tab);
     return G_SOURCE_REMOVE;
 }
 
 static void child_exited(GPid pid, gint status, gpointer data) {
-    (void)status;
     Tab *tab = data;
     tab->child = 0;
     tab->child_source = 0;
     g_spawn_close_pid(pid);
+    tab->child_done = TRUE;
+    tab->child_succeeded = g_spawn_check_wait_status(status, NULL);
+    close_exited(tab);
 }
 
 /* Once its tab is gone, a child still needs reaping. A bounded grace period
@@ -581,6 +660,7 @@ static void destroy_tab(gpointer data) {
     if (dragging_pane == tab) dragging_pane = NULL;
     stop_session(tab);
     g_clear_handle_id(&tab->autoscroll_source, g_source_remove);
+    g_clear_handle_id(&tab->title_source, g_source_remove);
     g_clear_handle_id(&tab->copy_flash_source, g_source_remove);
     g_object_unref(tab->clipboard_read);
     zgtk_destroy(tab->core);
@@ -595,6 +675,7 @@ static void destroy_tab(gpointer data) {
     g_object_unref(tab->layout);
     pango_font_description_free(tab->font);
     g_free(tab->title);
+    g_free(tab->process);
     g_free(tab->status_label);
     g_free(tab);
 }
@@ -925,6 +1006,10 @@ static gboolean key_pressed(GtkEventControllerKey *controller, guint keyval,
     (void)keycode;
     Tab *tab = data;
     guint lower = gdk_keyval_to_lower(keyval);
+    if (keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter) {
+        g_clear_handle_id(&tab->title_source, g_source_remove);
+        tab->title_source = g_timeout_add(250, refresh_process_later, tab);
+    }
     if (zgtk_hints_active(tab->core)) {
         if (!gdk_key_event_is_modifier(gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller))))
             hint_key(tab, keyval);
@@ -1020,7 +1105,7 @@ static void pane_enter(GtkEventControllerFocus *controller, gpointer data) {
     Tab *tab = data;
     if (!tab->owner->rebuilding) {
         zgtk_layout_focus(tab->owner->tree, tab->id);
-        zgtk_title(tab, tab->title ? tab->title : "Terminal", strlen(tab->title ? tab->title : "Terminal"));
+        show_title(tab);
         for (guint i = 0; i < tab->owner->panes->len; i++)
             gtk_widget_queue_draw(((Tab *)g_ptr_array_index(tab->owner->panes, i))->area);
     }
@@ -1931,12 +2016,15 @@ static Tab *new_pane(Window *window, Layout *owner, uint64_t id, AdwTabPage *pag
     GtkEventController *wheel = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
     g_signal_connect(wheel, "scroll", G_CALLBACK(scroll), tab);
     gtk_widget_add_controller(tab->area, wheel);
-    zgtk_title(tab, "Terminal", strlen("Terminal"));
     GError *error = NULL;
     Profile profile = owner->profile;
     if (directory) g_strlcpy(profile.directory, directory, sizeof profile.directory);
-    if (!spawn_shell(tab, &profile, &error)) {
-        zgtk_title(tab, "Shell failed", strlen("Shell failed"));
+    if (spawn_shell(tab, &profile, &error)) {
+        /* A silent command takes the foreground before printing anything. */
+        tab->title_source = g_timeout_add(250, refresh_process_later, tab);
+    } else {
+        tab->status_title = "Shell failed";
+        show_title(tab);
         zgtk_feed(tab->core, error->message, strlen(error->message));
         adw_toast_overlay_add_toast(window->toasts, adw_toast_new(error->message));
         g_error_free(error);
@@ -1948,7 +2036,7 @@ static void focus_layout(Layout *layout) {
     Tab *pane = pane_by_id(layout, zgtk_layout_focused(layout->tree));
     if (!pane) return;
     gtk_widget_grab_focus(gtk_search_bar_get_search_mode(pane->search_bar) ? pane->search_entry : pane->area);
-    zgtk_title(pane, pane->title, strlen(pane->title));
+    show_title(pane);
     for (guint i = 0; i < layout->panes->len; i++)
         gtk_widget_queue_draw(((Tab *)g_ptr_array_index(layout->panes, i))->area);
 }
