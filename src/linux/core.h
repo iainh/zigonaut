@@ -93,6 +93,10 @@ typedef enum {
 PaneLayout *zgtk_layout_create(void);
 void zgtk_layout_destroy(PaneLayout *layout);
 uint64_t zgtk_layout_split(PaneLayout *layout, bool vertical);
+/* edge: 0 left, 1 right, 2 above, 3 below the target. The moved pane gains focus. */
+bool zgtk_layout_move(PaneLayout *layout, uint64_t source, uint64_t target, uint8_t edge);
+/* The nearest edge of a width x height pane to (x, y), or -1 outside it. */
+int8_t zgtk_layout_drop_edge(double x, double y, double width, double height);
 bool zgtk_layout_close(PaneLayout *layout, uint64_t pane);
 bool zgtk_layout_focus(PaneLayout *layout, uint64_t pane);
 uint64_t zgtk_layout_focused(PaneLayout *layout);

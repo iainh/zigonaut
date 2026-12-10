@@ -627,6 +627,36 @@ test "Linux pane ABI preserves nested layout, focus, ratios and zoom across coll
     try std.testing.expectEqual(@as(usize, 0), c.zgtk_layout_nodes(layout, &nodes, nodes.len));
 }
 
+test "Linux pane moves keep pane identity and place the pane on the chosen edge" {
+    const layout = c.zgtk_layout_create() orelse return error.InitFailed;
+    defer c.zgtk_layout_destroy(layout);
+    var nodes: [127]c.PaneNode = undefined;
+    // 1 | 2, then move 1 below 2: a top/bottom split with 2 first and 1 second.
+    const right = c.zgtk_layout_split(layout, false);
+    try std.testing.expect(c.zgtk_layout_move(layout, 1, right, 3));
+    try std.testing.expectEqual(@as(usize, 3), c.zgtk_layout_nodes(layout, &nodes, nodes.len));
+    try std.testing.expect(nodes[0].split and nodes[0].vertical);
+    try std.testing.expectEqual(right, nodes[1].id);
+    try std.testing.expectEqual(@as(u64, 1), nodes[2].id);
+    try std.testing.expectEqual(@as(u64, 1), c.zgtk_layout_focused(layout));
+    // Move it back to the left: a left/right split with 1 first.
+    try std.testing.expect(c.zgtk_layout_move(layout, 1, right, 0));
+    _ = c.zgtk_layout_nodes(layout, &nodes, nodes.len);
+    try std.testing.expect(nodes[0].split and !nodes[0].vertical);
+    try std.testing.expectEqual(@as(u64, 1), nodes[1].id);
+    try std.testing.expectEqual(right, nodes[2].id);
+    // A later split still gets a fresh id after moves consumed split ids.
+    const third = c.zgtk_layout_split(layout, true);
+    try std.testing.expect(third != 0 and third != right and third != 1);
+    try std.testing.expect(!c.zgtk_layout_move(layout, right, right, 0));
+    try std.testing.expect(!c.zgtk_layout_move(layout, right, 1, 4));
+    try std.testing.expectEqual(@as(i8, 0), c.zgtk_layout_drop_edge(10, 50, 200, 100));
+    try std.testing.expectEqual(@as(i8, 1), c.zgtk_layout_drop_edge(190, 50, 200, 100));
+    try std.testing.expectEqual(@as(i8, 2), c.zgtk_layout_drop_edge(100, 5, 200, 100));
+    try std.testing.expectEqual(@as(i8, 3), c.zgtk_layout_drop_edge(100, 95, 200, 100));
+    try std.testing.expectEqual(@as(i8, -1), c.zgtk_layout_drop_edge(-1, 50, 200, 100));
+}
+
 test "Linux settings update live themes and enforce opt-in bounded clipboard writes" {
     var state = Capture{};
     defer state.deinit();

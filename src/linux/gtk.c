@@ -96,7 +96,10 @@ typedef struct {
     gint64 last_click_time;
     gboolean hover_present;
     int hover_column, hover_row;
+    GtkWidget *handle; /* Shown on hover when the tab has several panes. */
+    int drop_edge; /* Edge a dragged pane would land on, or -1. */
 } Tab;
+static Tab *dragging_pane; /* The pane whose handle is being dragged. */
 
 static void new_tab(Window *window);
 static void new_profile_tab(Window *window, const Profile *profile, const char *directory);
@@ -561,6 +564,7 @@ static void stop_session(Tab *tab) {
 
 static void destroy_tab(gpointer data) {
     Tab *tab = data;
+    if (dragging_pane == tab) dragging_pane = NULL;
     stop_session(tab);
     g_clear_handle_id(&tab->autoscroll_source, g_source_remove);
     g_clear_handle_id(&tab->copy_flash_source, g_source_remove);
@@ -749,6 +753,15 @@ static void draw(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpoin
         cairo_set_line_width(cr, 2);
         cairo_rectangle(cr, 1, 1, width - 2, height - 2);
         cairo_stroke(cr);
+    }
+    if (tab->drop_edge >= 0) { /* Shade the half the dragged pane would take. */
+        GdkRGBA *accent = adw_style_manager_get_accent_color_rgba(
+            adw_style_manager_get_for_display(gtk_widget_get_display(tab->area)));
+        cairo_set_source_rgba(cr, accent->red, accent->green, accent->blue, 0.3);
+        gdk_rgba_free(accent);
+        cairo_rectangle(cr, tab->drop_edge == 1 ? width / 2. : 0, tab->drop_edge == 3 ? height / 2. : 0,
+                        tab->drop_edge < 2 ? width / 2. : width, tab->drop_edge < 2 ? height : height / 2.);
+        cairo_fill(cr);
     }
 }
 
@@ -1658,6 +1671,91 @@ fail:
     return FALSE;
 }
 
+/* Dragging a pane's handle onto another pane of the same tab re-splits it
+ * beside that pane's nearest edge, as on macOS. Terminals keep running. */
+static void show_handle(Tab *tab, gboolean hovered) {
+    gtk_widget_set_visible(tab->handle, (hovered || dragging_pane == tab) && tab->owner->panes->len > 1 &&
+                                        !zgtk_layout_zoomed(tab->owner->tree));
+}
+
+static void handle_enter(GtkEventControllerMotion *motion, double x, double y, gpointer data) {
+    (void)motion; (void)x; (void)y;
+    show_handle(data, TRUE);
+}
+
+static void handle_leave(GtkEventControllerMotion *motion, gpointer data) {
+    (void)motion;
+    show_handle(data, FALSE);
+}
+
+static GdkContentProvider *pane_drag_prepare(GtkDragSource *source, double x, double y, gpointer data) {
+    (void)source; (void)x; (void)y;
+    Tab *tab = data;
+    if (tab->owner->panes->len < 2) return NULL;
+    dragging_pane = tab;
+    return gdk_content_provider_new_typed(G_TYPE_STRING, "zigonaut-pane");
+}
+
+static void pane_drag_begin(GtkDragSource *source, GdkDrag *drag, gpointer data) {
+    (void)drag;
+    GdkPaintable *icon = gtk_widget_paintable_new(((Tab *)data)->handle);
+    gtk_drag_source_set_icon(source, icon, 16, 8);
+    g_object_unref(icon);
+}
+
+static void set_drop_edge(Tab *tab, int edge) {
+    if (tab->drop_edge == edge) return;
+    tab->drop_edge = edge;
+    gtk_widget_queue_draw(tab->area);
+}
+
+static void pane_drag_end(GtkDragSource *source, GdkDrag *drag, gboolean delete, gpointer data) {
+    (void)source; (void)drag; (void)delete;
+    Tab *tab = data;
+    dragging_pane = NULL;
+    for (guint i = 0; i < tab->owner->panes->len; i++) set_drop_edge(g_ptr_array_index(tab->owner->panes, i), -1);
+    show_handle(tab, FALSE);
+}
+
+static gboolean pane_drop_accept(GtkDropTarget *target, GdkDrop *drop, gpointer data) {
+    (void)target; (void)drop;
+    Tab *tab = data;
+    return dragging_pane && dragging_pane != tab && dragging_pane->owner == tab->owner;
+}
+
+static GdkDragAction pane_drop_motion(GtkDropTarget *target, double x, double y, gpointer data) {
+    (void)target;
+    Tab *tab = data;
+    set_drop_edge(tab, zgtk_layout_drop_edge(x, y, gtk_widget_get_width(tab->area), gtk_widget_get_height(tab->area)));
+    return tab->drop_edge >= 0 ? GDK_ACTION_MOVE : 0;
+}
+
+static void pane_drop_leave(GtkDropTarget *target, gpointer data) {
+    (void)target;
+    set_drop_edge(data, -1);
+}
+
+/* Rebuild after the drop finishes, rather than reparenting the drop widget
+ * inside its own signal. The tab may have closed in between. */
+static gboolean rebuild_later(gpointer data) {
+    GtkWidget *content = data;
+    Layout *layout = g_object_get_data(G_OBJECT(content), "layout");
+    if (gtk_widget_get_parent(content)) rebuild_layout(layout);
+    g_object_unref(content);
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean pane_dropped(GtkDropTarget *target, const GValue *value, double x, double y, gpointer data) {
+    (void)target; (void)value;
+    Tab *tab = data, *source = dragging_pane;
+    int edge = zgtk_layout_drop_edge(x, y, gtk_widget_get_width(tab->area), gtk_widget_get_height(tab->area));
+    set_drop_edge(tab, -1);
+    if (!source || source == tab || source->owner != tab->owner || edge < 0 ||
+        !zgtk_layout_move(tab->owner->tree, source->id, tab->id, (uint8_t)edge)) return FALSE;
+    g_idle_add(rebuild_later, g_object_ref(tab->owner->content));
+    return TRUE;
+}
+
 /* Spread pane tints around the colour wheel, away from those already in use. */
 static uint16_t tint_seed(GtkApplication *app, Layout *owner) {
     GArray *used = g_array_new(FALSE, FALSE, sizeof(uint16_t));
@@ -1731,7 +1829,34 @@ static Tab *new_pane(Window *window, Layout *owner, uint64_t id, AdwTabPage *pag
     g_signal_connect(search_keys, "key-pressed", G_CALLBACK(search_key), tab);
     gtk_widget_add_controller(tab->search_entry, search_keys);
     gtk_box_append(GTK_BOX(tab->content), GTK_WIDGET(tab->search_bar));
-    gtk_box_append(GTK_BOX(tab->content), tab->area);
+    GtkWidget *overlay = gtk_overlay_new();
+    gtk_overlay_set_child(GTK_OVERLAY(overlay), tab->area);
+    gtk_widget_set_vexpand(overlay, TRUE);
+    tab->drop_edge = -1;
+    /* Adwaita and Breeze name the grip differently; fall back to an ellipsis. */
+    const char *grips[] = { "list-drag-handle-symbolic", "drag-handle-symbolic", "view-more-horizontal-symbolic", NULL };
+    GIcon *grip = g_themed_icon_new_from_names((char **)grips, -1);
+    tab->handle = gtk_image_new_from_gicon(grip);
+    g_object_unref(grip);
+    gtk_widget_add_css_class(tab->handle, "osd");
+    gtk_widget_add_css_class(tab->handle, "pane-handle");
+    gtk_widget_set_halign(tab->handle, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(tab->handle, GTK_ALIGN_START);
+    gtk_widget_set_cursor_from_name(tab->handle, "grab");
+    gtk_widget_set_tooltip_text(tab->handle, "Drag to move this pane");
+    gtk_widget_set_visible(tab->handle, FALSE);
+    gtk_overlay_add_overlay(GTK_OVERLAY(overlay), tab->handle);
+    gtk_box_append(GTK_BOX(tab->content), overlay);
+    GtkEventController *hover = gtk_event_controller_motion_new();
+    g_signal_connect(hover, "enter", G_CALLBACK(handle_enter), tab);
+    g_signal_connect(hover, "leave", G_CALLBACK(handle_leave), tab);
+    gtk_widget_add_controller(overlay, hover);
+    GtkDragSource *pane_drag = gtk_drag_source_new();
+    gtk_drag_source_set_actions(pane_drag, GDK_ACTION_MOVE);
+    g_signal_connect(pane_drag, "prepare", G_CALLBACK(pane_drag_prepare), tab);
+    g_signal_connect(pane_drag, "drag-begin", G_CALLBACK(pane_drag_begin), tab);
+    g_signal_connect(pane_drag, "drag-end", G_CALLBACK(pane_drag_end), tab);
+    gtk_widget_add_controller(tab->handle, GTK_EVENT_CONTROLLER(pane_drag));
     tab->pending = g_byte_array_new();
     tab->clipboard_read = g_cancellable_new();
     tab->im = gtk_im_multicontext_new();
@@ -1779,6 +1904,13 @@ static Tab *new_pane(Window *window, Layout *owner, uint64_t id, AdwTabPage *pag
     GtkDropTarget *drop = gtk_drop_target_new(GDK_TYPE_FILE_LIST, GDK_ACTION_COPY);
     g_signal_connect(drop, "drop", G_CALLBACK(files_dropped), tab);
     gtk_widget_add_controller(tab->area, GTK_EVENT_CONTROLLER(drop));
+    GtkDropTarget *pane_drop = gtk_drop_target_new(G_TYPE_STRING, GDK_ACTION_MOVE);
+    g_signal_connect(pane_drop, "accept", G_CALLBACK(pane_drop_accept), tab);
+    g_signal_connect(pane_drop, "enter", G_CALLBACK(pane_drop_motion), tab);
+    g_signal_connect(pane_drop, "motion", G_CALLBACK(pane_drop_motion), tab);
+    g_signal_connect(pane_drop, "leave", G_CALLBACK(pane_drop_leave), tab);
+    g_signal_connect(pane_drop, "drop", G_CALLBACK(pane_dropped), tab);
+    gtk_widget_add_controller(tab->area, GTK_EVENT_CONTROLLER(pane_drop));
     GtkEventController *wheel = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
     g_signal_connect(wheel, "scroll", G_CALLBACK(scroll), tab);
     gtk_widget_add_controller(tab->area, wheel);
@@ -2388,7 +2520,8 @@ int main(int argc, char **argv) {
         ".compact-tabs { padding: 2px 6px; }"
         ".compact-tabs tabbar tabbox { padding-top: 0; padding-bottom: 0; min-height: 28px; }"
         ".compact-tabs tabbar tab { min-height: 24px; padding: 2px; }"
-        ".compact-tabs button { min-height: 24px; min-width: 24px; padding: 2px; }");
+        ".compact-tabs button { min-height: 24px; min-width: 24px; padding: 2px; }"
+        ".pane-handle { border-radius: 999px; padding: 1px 10px; margin-top: 3px; }");
     gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(css),
         GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(css);
