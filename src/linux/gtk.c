@@ -43,7 +43,11 @@ typedef struct {
     Layout *owner;
     uint64_t id;
     uint64_t serial; /* Unique in the process; notifications name their pane by it. */
-    gint64 last_bell;
+    gint64 last_bell, progress_time;
+    gboolean progress_active;
+    uint8_t progress_state, progress_value, status;
+    uint64_t status_generation;
+    char *status_label;
     char *title;
     Window *window;
     GApplication *application;
@@ -298,6 +302,88 @@ void zgtk_notify(void *host, const char *title, size_t title_length, const char 
     g_free(text);
 }
 
+/* Windows shows a tab's most urgent OSC 7501 status in place of its close
+ * button. libadwaita's tab indicator and loading spinner are the native slot. */
+static void show_tab_status(Layout *layout, AdwTabPage *page) {
+    static const char *const icons[] = {
+        [STATUS_IDLE] = "list-remove-symbolic", [STATUS_DONE] = "object-select-symbolic",
+        [STATUS_BLOCKED] = "dialog-warning-symbolic", [STATUS_FAILED] = "dialog-error-symbolic",
+    };
+    Tab *best = NULL;
+    for (guint i = 0; i < layout->panes->len; i++) {
+        Tab *pane = g_ptr_array_index(layout->panes, i);
+        if (!best || pane->status > best->status) best = pane;
+    }
+    uint8_t status = best ? best->status : STATUS_NONE;
+    const char *name = status < G_N_ELEMENTS(icons) ? icons[status] : NULL;
+    GIcon *icon = name ? g_themed_icon_new(name) : NULL;
+    adw_tab_page_set_loading(page, status == STATUS_WORKING);
+    adw_tab_page_set_indicator_icon(page, icon);
+    adw_tab_page_set_indicator_tooltip(page, status ? best->status_label : "");
+    if (icon) g_object_unref(icon);
+}
+
+static void update_status(Tab *tab) {
+    char label[512];
+    uint64_t generation;
+    uint8_t status = zgtk_program_status(tab->core, label, sizeof label, &generation);
+    if (generation == tab->status_generation) return;
+    tab->status_generation = generation;
+    tab->status = status;
+    g_free(tab->status_label);
+    tab->status_label = g_strdup(label);
+    show_tab_status(tab->owner, tab->page);
+}
+
+/* Windows and macOS show the focused terminal's OSC 9;4 progress on the
+ * taskbar or Dock. The Unity launcher API is the Linux desktop equivalent,
+ * shown by KDE Plasma and common GNOME docks. As on macOS, a report expires
+ * after 15 seconds without an update. */
+static struct { gboolean sent, visible, urgent; double value; guint expiry; } launcher;
+static void sync_progress(GApplication *app);
+static gboolean expire_progress(gpointer data) {
+    launcher.expiry = 0;
+    sync_progress(data);
+    return G_SOURCE_REMOVE;
+}
+
+static void sync_progress(GApplication *app) {
+    const gint64 lifetime = 15 * G_USEC_PER_SEC;
+    g_clear_handle_id(&launcher.expiry, g_source_remove);
+    GtkWindow *active = gtk_application_get_active_window(GTK_APPLICATION(app));
+    Window *window = active ? g_object_get_data(G_OBJECT(active), "window") : NULL;
+    Tab *tab = window ? selected_pane(window) : NULL;
+    gint64 age = tab ? g_get_monotonic_time() - tab->progress_time : 0;
+    gboolean visible = tab && tab->progress_active && age < lifetime;
+    double value = visible && tab->progress_state != 2 ? tab->progress_value / 100.0 : 0;
+    gboolean urgent = visible && tab->progress_state == 1;
+    if (visible) launcher.expiry = g_timeout_add((guint)((lifetime - age) / 1000) + 1, expire_progress, app);
+    if (launcher.sent && launcher.visible == visible && launcher.urgent == urgent && launcher.value == value) return;
+    GDBusConnection *bus = g_application_get_dbus_connection(app);
+    if (!bus) return;
+    GVariantBuilder properties;
+    g_variant_builder_init(&properties, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&properties, "{sv}", "progress", g_variant_new_double(value));
+    g_variant_builder_add(&properties, "{sv}", "progress-visible", g_variant_new_boolean(visible));
+    g_variant_builder_add(&properties, "{sv}", "urgent", g_variant_new_boolean(urgent));
+    g_dbus_connection_emit_signal(bus, NULL, "/com/spiralpoint/zigonaut/LauncherEntry",
+        "com.canonical.Unity.LauncherEntry", "Update",
+        g_variant_new("(sa{sv})", "application://com.spiralpoint.zigonaut.desktop", &properties), NULL);
+    launcher.sent = TRUE;
+    launcher.visible = visible;
+    launcher.urgent = urgent;
+    launcher.value = value;
+}
+
+void zgtk_progress(void *host, bool active, uint8_t state, uint8_t value) {
+    Tab *tab = host;
+    tab->progress_active = active;
+    tab->progress_state = state;
+    tab->progress_value = value;
+    tab->progress_time = g_get_monotonic_time();
+    sync_progress(tab->application);
+}
+
 static gboolean flush_output(gint fd, GIOCondition condition, gpointer data) {
     Tab *tab = data;
     if (condition & (G_IO_HUP | G_IO_ERR)) {
@@ -349,6 +435,8 @@ static gboolean read_output(gint fd, GIOCondition condition, gpointer data) {
     if (!tab->hover_present) gtk_widget_set_cursor_from_name(tab->area, zgtk_mouse_shape(tab->core));
     gtk_widget_queue_draw(tab->area);
     schedule_search(tab);
+    if (ended) zgtk_program_ended(tab->core);
+    update_status(tab);
     if (!ended) return G_SOURCE_CONTINUE;
     tab->read_source = 0;
     if (tab->write_source) { g_source_remove(tab->write_source); tab->write_source = 0; }
@@ -422,6 +510,7 @@ static void destroy_tab(gpointer data) {
     g_object_unref(tab->layout);
     pango_font_description_free(tab->font);
     g_free(tab->title);
+    g_free(tab->status_label);
     g_free(tab);
 }
 
@@ -735,6 +824,8 @@ static void focus_enter(GtkEventControllerFocus *controller, gpointer data) {
     Tab *tab = data;
     gtk_im_context_focus_in(tab->im);
     zgtk_focus(tab->core, true);
+    update_status(tab); /* Focus acknowledges finished results. */
+    sync_progress(tab->application);
     gtk_widget_queue_draw(tab->area);
 }
 static void focus_leave(GtkEventControllerFocus *controller, gpointer data) {
@@ -1113,6 +1204,7 @@ static void close_pane_action(GSimpleAction *action, GVariant *parameter, gpoint
     /* Remove from the tree before releasing the widget-owned session. */
     g_ptr_array_remove(layout->panes, pane);
     rebuild_layout(layout);
+    show_tab_status(layout, pane->page);
     g_object_unref(pane->content);
 }
 static void copy_action(GSimpleAction *action, GVariant *parameter, gpointer data) {
@@ -1141,6 +1233,7 @@ static void switched(AdwTabView *view, GParamSpec *property, gpointer data) {
     if (page) {
         adw_tab_page_set_needs_attention(page, FALSE);
         focus_layout(page_layout(page));
+        sync_progress(G_APPLICATION(gtk_window_get_application(window->window)));
         gtk_window_set_title(window->window, adw_tab_page_get_title(page));
     }
 }
@@ -1161,6 +1254,7 @@ static void page_attached(AdwTabView *view, AdwTabPage *page, int position, gpoi
         tab->window = data;
         tab->page = page;
     }
+    show_tab_status(layout, page);
 }
 
 static void page_detached(AdwTabView *view, AdwTabPage *page, int position, gpointer data) {
@@ -1593,6 +1687,7 @@ static void window_active(GtkWindow *gtk_window, GParamSpec *property, gpointer 
     Window *window = data;
     AdwTabPage *page = adw_tab_view_get_selected_page(window->tabs);
     if (page && gtk_window_is_active(gtk_window)) adw_tab_page_set_needs_attention(page, FALSE);
+    sync_progress(G_APPLICATION(gtk_window_get_application(gtk_window)));
 }
 
 static void about(GSimpleAction *action, GVariant *parameter, gpointer data) {
