@@ -259,8 +259,7 @@ with tempfile.TemporaryDirectory(prefix="zigonaut-pointer-") as directory:
             move(10, 4)
             xdo("mouseup", 1)
             capture("pointer-shift-selection")
-            xdo("key", "ctrl+shift+c")
-            time.sleep(0.2)
+            time.sleep(0.2)  # Copied on release, without Ctrl+Shift+C.
             copied = subprocess.check_output(["xclip", "-selection", "clipboard", "-o"], env=env, text=True)
             assert copied == "select this", repr(copied)
             xdo("keydown", "shift", "click", 4, "click", 6, "keyup", "shift")
