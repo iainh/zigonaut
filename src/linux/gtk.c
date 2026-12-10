@@ -99,6 +99,7 @@ static void clear_hover(Tab *tab);
 static void update_hover(Tab *tab, GdkModifierType state);
 static void cancel_pointer(GtkWidget *widget, gpointer data);
 static void show_menu(Tab *tab, double x, double y);
+static char *reported_directory(Tab *pane);
 
 static Tab *pane_by_id(Layout *layout, uint64_t id) {
     for (guint i = 0; i < layout->panes->len; i++) {
@@ -1173,11 +1174,53 @@ static void new_window_action(GSimpleAction *action, GVariant *parameter, gpoint
     Window *window = data;
     g_application_activate(G_APPLICATION(gtk_window_get_application(window->window)));
 }
+static void output_piped(GObject *object, GAsyncResult *result, gpointer data) {
+    (void)data;
+    GError *error = NULL;
+    if (!g_subprocess_communicate_finish(G_SUBPROCESS(object), result, NULL, NULL, &error)) {
+        g_message("Unable to send command output: %s", error->message);
+        g_error_free(error);
+    }
+}
+
+/* Like macOS, a configured output command receives the latest command's
+ * output on standard input and starts in the pane's reported directory.
+ * Output over 4 MiB is not sent. */
+static void pipe_command_output(Tab *tab) {
+    size_t length;
+    char *output = zgtk_last_command_output(tab->core, &length);
+    const char *problem = !output ? "No command output available" :
+                          length > 4194304 ? "Command output is too large to send" : NULL;
+    if (problem) {
+        free(output);
+        adw_toast_overlay_add_toast(tab->window->toasts, adw_toast_new(problem));
+        return;
+    }
+    GSubprocessLauncher *launcher = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_STDIN_PIPE);
+    char *directory = reported_directory(tab);
+    if (directory) g_subprocess_launcher_set_cwd(launcher, directory);
+    GError *error = NULL;
+    GSubprocess *process = g_subprocess_launcher_spawn(launcher, &error, "/bin/sh", "-c", settings.pipe_command, NULL);
+    GBytes *bytes = g_bytes_new_with_free_func(output, length, free, output);
+    if (process) {
+        g_subprocess_communicate_async(process, bytes, NULL, output_piped, NULL);
+        g_object_unref(process);
+    } else {
+        adw_toast_overlay_add_toast(tab->window->toasts, adw_toast_new("Unable to run the output command"));
+        g_error_free(error);
+    }
+    g_bytes_unref(bytes);
+    g_free(directory);
+    g_object_unref(launcher);
+}
+
 static void copy_command_action(GSimpleAction *action, GVariant *parameter, gpointer data) {
     (void)action; (void)parameter;
     Window *window = data;
     Tab *tab = selected_pane(window);
-    if (tab && !zgtk_copy_last_command(tab->core))
+    if (!tab) return;
+    if (*settings.pipe_command) pipe_command_output(tab);
+    else if (!zgtk_copy_last_command(tab->core))
         adw_toast_overlay_add_toast(window->toasts, adw_toast_new("No command output available"));
 }
 static void select_tab_action(GSimpleAction *action, GVariant *value, gpointer data) {
