@@ -22,6 +22,9 @@ void zgtk_program_ended(TerminalCore *core);
 /* Latest OSC 7 URI, NUL-terminated; false when absent or longer than capacity. */
 bool zgtk_working_directory(TerminalCore *core, char *output, size_t capacity);
 void zgtk_feed(TerminalCore *core, const char *bytes, size_t length);
+/* Milliseconds until a held synchronized-output (mode 2026) frame must be
+ * released, or -1 when none is held. Releases it at zero; then redraw. */
+int32_t zgtk_synchronized_delay(TerminalCore *core);
 bool zgtk_resize(TerminalCore *core, uint16_t columns, uint16_t rows,
                   uint32_t cell_width, uint32_t cell_height);
 bool zgtk_render(TerminalCore *core);

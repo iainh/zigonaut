@@ -290,6 +290,34 @@ test "Linux exposes the latest OSC 7 report for split and duplicate directories"
     try std.testing.expect(!c.zgtk_working_directory(core, &uri, 38));
 }
 
+test "Linux holds synchronized output frames and releases abandoned holds" {
+    var state = Capture{};
+    defer state.deinit();
+    const core = c.zgtk_create(&state) orelse return error.InitFailed;
+    defer c.zgtk_destroy(core);
+    try std.testing.expect(c.zgtk_resize(core, 20, 3, 10, 19));
+    try feed(core, "before");
+    try std.testing.expectEqual(@as(i32, -1), c.zgtk_synchronized_delay(core));
+    try feed(core, "\x1b[?2026h\rduring");
+    const delay = c.zgtk_synchronized_delay(core);
+    try std.testing.expect(delay > 0 and delay <= 1000);
+    try std.testing.expect(c.zgtk_render(core));
+    try std.testing.expectEqualStrings("before", state.first_row[0..6]);
+    // Ending the frame releases it and disarms the watchdog.
+    try feed(core, "\x1b[?2026l");
+    try std.testing.expectEqual(@as(i32, -1), c.zgtk_synchronized_delay(core));
+    try std.testing.expect(c.zgtk_render(core));
+    try std.testing.expectEqualStrings("during", state.first_row[0..6]);
+    // A program that never ends its frame is released after the timeout.
+    try feed(core, "\x1b[?2026h\rstuck!");
+    try std.testing.expect(c.zgtk_render(core));
+    try std.testing.expectEqualStrings("during", state.first_row[0..6]);
+    _ = std.c.nanosleep(&.{ .sec = 1, .nsec = 50_000_000 }, null);
+    try std.testing.expectEqual(@as(i32, -1), c.zgtk_synchronized_delay(core));
+    try std.testing.expect(c.zgtk_render(core));
+    try std.testing.expectEqualStrings("stuck!", state.first_row[0..6]);
+}
+
 test "Linux maps OSC 22 shapes to CSS cursor names" {
     var state = Capture{};
     defer state.deinit();

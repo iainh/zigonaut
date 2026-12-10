@@ -74,7 +74,7 @@ typedef struct {
     int master, columns, rows, cell_width, cell_height, font_size;
     int text_offset; /* Centres the font's natural line in the cell, as on Windows. */
     pid_t child;
-    guint read_source, write_source, child_source, search_source;
+    guint read_source, write_source, child_source, search_source, synchronized_source;
     guint prompt_keys[2];
     double pointer_x, pointer_y;
     guint reported_buttons;
@@ -416,6 +416,23 @@ void zgtk_write(void *host, const char *bytes, size_t length) {
         tab->write_source = g_unix_fd_add(tab->master, G_IO_OUT | G_IO_HUP | G_IO_ERR, flush_output, tab);
 }
 
+/* Mode 2026 holds the last complete frame. A watchdog releases a hold that
+ * a program never ends, so one stuck program cannot freeze its pane. */
+static void watch_synchronized_output(Tab *tab);
+static gboolean synchronized_timeout(gpointer data) {
+    Tab *tab = data;
+    tab->synchronized_source = 0;
+    watch_synchronized_output(tab);
+    gtk_widget_queue_draw(tab->area);
+    return G_SOURCE_REMOVE;
+}
+
+static void watch_synchronized_output(Tab *tab) {
+    g_clear_handle_id(&tab->synchronized_source, g_source_remove);
+    int32_t delay = zgtk_synchronized_delay(tab->core);
+    if (delay > 0) tab->synchronized_source = g_timeout_add((guint)delay, synchronized_timeout, tab);
+}
+
 static gboolean read_output(gint fd, GIOCondition condition, gpointer data) {
     Tab *tab = data;
     char buffer[16384];
@@ -437,6 +454,7 @@ static gboolean read_output(gint fd, GIOCondition condition, gpointer data) {
     gtk_widget_queue_draw(tab->area);
     schedule_search(tab);
     if (ended) zgtk_program_ended(tab->core);
+    watch_synchronized_output(tab);
     update_status(tab);
     if (!ended) return G_SOURCE_CONTINUE;
     tab->read_source = 0;
@@ -478,6 +496,7 @@ static void stop_session(Tab *tab) {
     if (tab->read_source) g_source_remove(tab->read_source);
     if (tab->write_source) g_source_remove(tab->write_source);
     if (tab->search_source) g_source_remove(tab->search_source);
+    g_clear_handle_id(&tab->synchronized_source, g_source_remove);
     if (tab->master >= 0) close(tab->master);
     tab->read_source = tab->write_source = tab->search_source = 0;
     tab->master = -1;
