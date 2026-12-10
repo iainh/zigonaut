@@ -197,7 +197,7 @@ with tempfile.TemporaryDirectory(prefix="zigonaut-images-") as directory:
             xdo("mousemove", "--window", window, 800, 55)
             xdo("key", "F10")
             time.sleep(1.0 if recording else 0.4)
-            xdo("key", "Home", "Down", "Return")
+            xdo("key", "Home", "Down", "Down", "Return")  # Move Tab to New Window.
             destination = []
 
             def transferred_window():
