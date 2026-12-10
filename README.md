@@ -282,7 +282,8 @@ is active; activating one brings its window, tab and pane forward. Enable
 **Notify when long commands finish** in Settings for alerts when an OSC 133
 command lasting at least five seconds finishes in an unfocused pane. The
 terminal bell asks the desktop to beep and marks a tab you cannot see as
-needing attention until you select it.
+needing attention until you select it. Background tabs that print new output
+are marked the same way, as Windows and macOS mark them.
 
 OSC 7501 program status shows on each tab as on Windows: a spinner while a
 program works, and an icon for idle, done, blocked or failed, with the status
