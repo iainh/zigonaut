@@ -7,9 +7,12 @@
  * Byte spans and draw arguments are borrowed for the duration of the call. */
 typedef struct TerminalCore TerminalCore;
 TerminalCore *zgtk_create(void *host);
-/* Themes: 0 Rasmus, then core.zig's bundled_themes in order (16). Intense: 0 all, 1 bold, 2 bright. */
-bool zgtk_configure(TerminalCore *core, uint8_t theme, uint32_t scrollback,
+/* Themes: 0 Rasmus, then core.zig's bundled_themes in order (16). Intense: 0 all, 1 bold, 2 bright.
+ * overrides: 19 colours (foreground, background, cursor, ANSI 0-15), each
+ * 0xRRGGBB or negative to keep the theme's; NULL keeps the whole theme. */
+bool zgtk_configure(TerminalCore *core, uint8_t theme, const int32_t overrides[19], uint32_t scrollback,
                     uint8_t intense, bool clipboard, uint32_t clipboard_limit);
+bool zgtk_theme_colours(uint8_t theme, uint32_t output[19]);
 void zgtk_destroy(TerminalCore *core);
 /* Notify through zgtk_notify when an OSC 133 command lasting at least five
  * seconds finishes in an unfocused pane. Off by default. */

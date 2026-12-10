@@ -174,6 +174,15 @@ void zgtk_draw_background(void *host, uint16_t x, uint16_t y, uint16_t columns,
     cairo_fill(tab->cr);
 }
 
+/* Pango weights for the settings' Windows weight names, Thin to Black. */
+static PangoWeight font_weight(int index) {
+    static const PangoWeight weights[] = {
+        PANGO_WEIGHT_THIN, PANGO_WEIGHT_ULTRALIGHT, PANGO_WEIGHT_LIGHT, PANGO_WEIGHT_SEMILIGHT,
+        PANGO_WEIGHT_NORMAL, PANGO_WEIGHT_MEDIUM, PANGO_WEIGHT_SEMIBOLD, PANGO_WEIGHT_BOLD,
+        PANGO_WEIGHT_ULTRABOLD, PANGO_WEIGHT_HEAVY };
+    return weights[CLAMP(index, 0, (int)G_N_ELEMENTS(weights) - 1)];
+}
+
 static PangoLayout *cell_layout(Tab *tab, const char *text, size_t length, uint16_t flags) {
     /* The core encodes at most 16 Unicode scalars per cell. Colours and
      * decorations do not affect shaping, so they deliberately stay out. */
@@ -194,7 +203,7 @@ static PangoLayout *cell_layout(Tab *tab, const char *text, size_t length, uint1
     if (g_hash_table_size(tab->text_layouts) >= 1024) g_hash_table_remove_all(tab->text_layouts);
     layout = pango_layout_new(context);
     pango_layout_set_single_paragraph_mode(layout, TRUE);
-    pango_font_description_set_weight(tab->font, flags & 1 ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL);
+    pango_font_description_set_weight(tab->font, font_weight(flags & 1 ? settings.intense_weight : settings.font_weight));
     pango_font_description_set_style(tab->font, flags & 2 ? PANGO_STYLE_ITALIC : PANGO_STYLE_NORMAL);
     pango_layout_set_font_description(layout, tab->font);
     pango_layout_set_text(layout, text, (int)length);
@@ -780,7 +789,7 @@ static void set_font(Tab *tab, int size) {
     g_hash_table_remove_all(tab->text_layouts);
     tab->font_size = CLAMP(size, 6, 40);
     pango_font_description_set_size(tab->font, tab->font_size * PANGO_SCALE);
-    pango_font_description_set_weight(tab->font, PANGO_WEIGHT_NORMAL);
+    pango_font_description_set_weight(tab->font, font_weight(settings.font_weight));
     pango_font_description_set_style(tab->font, PANGO_STYLE_NORMAL);
     pango_layout_set_font_description(tab->layout, tab->font);
     pango_layout_set_text(tab->layout, "M", 1);
@@ -1310,7 +1319,7 @@ static void apply_tab_settings(Tab *tab) {
     pango_font_description_set_family(tab->font, settings.font);
     set_font(tab, settings.font_size);
     int theme = adw_style_manager_get_dark(adw_style_manager_get_default()) ? settings.dark_theme : settings.light_theme;
-    if (!zgtk_configure(tab->core, theme, settings.scrollback, settings.intense,
+    if (!zgtk_configure(tab->core, theme, settings.palette, settings.scrollback, settings.intense,
                         settings.clipboard, settings.clipboard_limit))
         adw_toast_overlay_add_toast(tab->window->toasts, adw_toast_new("Unable to apply terminal settings"));
     zgtk_set_command_notifications(tab->core, settings.command_notifications);
