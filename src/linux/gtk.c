@@ -23,6 +23,9 @@ typedef struct {
     AdwTabView *tabs;
     AdwToastOverlay *toasts;
     GMenu *profile_menu;
+    GMenu *tab_menu; /* Open tabs, rebuilt each time the context menu opens. */
+    GMenuModel *menu; /* Terminal context menu: open tabs, then the main menu. */
+    GtkWidget *header; /* Set only under window manager decorations, where one tab hides it. */
     gboolean closing;
     guint pane_keys[16];
 } Window;
@@ -44,6 +47,7 @@ typedef struct {
     GApplication *application;
     GtkWidget *area, *content;
     GtkSearchBar *search_bar;
+    GtkWidget *menu; /* Context menu, created on first use. */
     GtkWidget *search_entry, *search_count, *search_previous, *search_next;
     AdwTabPage *page;
     GtkIMContext *im;
@@ -733,6 +737,47 @@ static void uri_opened(GObject *object, GAsyncResult *result, gpointer data) {
     }
 }
 
+static void destroy_menu(GtkWidget *area, gpointer data) {
+    (void)area;
+    Tab *tab = data;
+    g_clear_pointer(&tab->menu, gtk_widget_unparent);
+}
+
+/* Menu labels treat underscores as mnemonics, so double them in tab titles. */
+static void update_tab_menu(Window *window) {
+    g_menu_remove_all(window->tab_menu);
+    int selected = 0;
+    for (int i = 0; i < adw_tab_view_get_n_pages(window->tabs); i++) {
+        AdwTabPage *page = adw_tab_view_get_nth_page(window->tabs, i);
+        if (adw_tab_page_get_selected(page)) selected = i;
+        char **parts = g_strsplit(adw_tab_page_get_title(page), "_", -1);
+        char *label = g_strjoinv("__", parts);
+        GMenuItem *item = g_menu_item_new(label, NULL);
+        g_menu_item_set_action_and_target(item, "win.select-tab", "i", i);
+        g_menu_append_item(window->tab_menu, item);
+        g_object_unref(item);
+        g_free(label);
+        g_strfreev(parts);
+    }
+    GAction *action = g_action_map_lookup_action(G_ACTION_MAP(window->window), "select-tab");
+    g_simple_action_set_state(G_SIMPLE_ACTION(action), g_variant_new_int32(selected));
+}
+
+static void show_menu(Tab *tab, double x, double y) {
+    update_tab_menu(tab->window);
+    if (!tab->menu) {
+        tab->menu = gtk_popover_menu_new_from_model(NULL);
+        gtk_popover_set_has_arrow(GTK_POPOVER(tab->menu), FALSE);
+        gtk_widget_set_halign(tab->menu, GTK_ALIGN_START);
+        gtk_widget_set_parent(tab->menu, tab->area);
+        g_signal_connect(tab->area, "destroy", G_CALLBACK(destroy_menu), tab);
+    }
+    /* Set on every use: a pane moved to another window takes that window's menu. */
+    gtk_popover_menu_set_menu_model(GTK_POPOVER_MENU(tab->menu), tab->window->menu);
+    gtk_popover_set_pointing_to(GTK_POPOVER(tab->menu), &(GdkRectangle){ (int)x, (int)y, 1, 1 });
+    gtk_popover_popup(GTK_POPOVER(tab->menu));
+}
+
 static gboolean pointer_button(GtkEventControllerLegacy *controller, GdkEvent *event, gpointer data) {
     (void)controller;
     Tab *tab = data;
@@ -775,6 +820,10 @@ static gboolean pointer_button(GtkEventControllerLegacy *controller, GdkEvent *e
         tab->reported_buttons |= mask;
         if (report_mouse(tab, 0, (uint8_t)button, state)) return TRUE;
         tab->reported_buttons &= ~mask;
+    }
+    if (button == 3) {
+        show_menu(tab, to.x, to.y);
+        return TRUE;
     }
     if (button == 1) {
         tab->selecting = TRUE;
@@ -843,6 +892,13 @@ static void copy_command_action(GSimpleAction *action, GVariant *parameter, gpoi
     Tab *tab = selected_pane(window);
     if (tab && !zgtk_copy_last_command(tab->core))
         adw_toast_overlay_add_toast(window->toasts, adw_toast_new("No command output available"));
+}
+static void select_tab_action(GSimpleAction *action, GVariant *value, gpointer data) {
+    Window *window = data;
+    int index = g_variant_get_int32(value);
+    if (index < 0 || index >= adw_tab_view_get_n_pages(window->tabs)) return;
+    g_simple_action_set_state(action, value);
+    adw_tab_view_set_selected_page(window->tabs, adw_tab_view_get_nth_page(window->tabs, index));
 }
 static void profile_tab_action(GSimpleAction *action, GVariant *parameter, gpointer data) {
     (void)action;
@@ -935,8 +991,16 @@ static void switched(AdwTabView *view, GParamSpec *property, gpointer data) {
     }
 }
 
+/* The terminal context menu offers everything the header does, so a lone tab
+ * under the window manager's title bar does not need it. */
+static void update_header(Window *window) {
+    if (window->header)
+        gtk_widget_set_visible(window->header, adw_tab_view_get_n_pages(window->tabs) > 1);
+}
+
 static void page_attached(AdwTabView *view, AdwTabPage *page, int position, gpointer data) {
     (void)view; (void)position;
+    update_header(data);
     Layout *layout = page_layout(page);
     for (guint i = 0; i < layout->panes->len; i++) {
         Tab *tab = g_ptr_array_index(layout->panes, i);
@@ -950,6 +1014,7 @@ static void page_detached(AdwTabView *view, AdwTabPage *page, int position, gpoi
     Window *window = data;
     /* Transfers retain the child and its live PTY. */
     if (window->closing) return;
+    update_header(window);
     if (!adw_tab_view_get_n_pages(view)) gtk_window_close(window->window);
     else switched(view, NULL, window);
 }
@@ -1402,7 +1467,11 @@ static void header_pressed(GtkGestureClick *gesture, int n_press, double x, doub
 
 static Window *new_window(GtkApplication *app) {
     Window *window = g_new0(Window, 1);
-    window->window = GTK_WINDOW(adw_application_window_new(app));
+    /* AdwApplicationWindow always draws its own frame. A plain GTK window lets
+     * GTK ask the compositor or window manager for its decorations instead. */
+    const gboolean system_decorations = settings.system_decorations;
+    window->window = GTK_WINDOW(system_decorations ? gtk_application_window_new(app) :
+                                                     adw_application_window_new(app));
     g_object_set_data_full(G_OBJECT(window->window), "window", window, g_free);
     gtk_window_set_title(window->window, "Zigonaut");
     PangoLayout *measure = gtk_widget_create_pango_layout(GTK_WIDGET(window->window), "M");
@@ -1427,6 +1496,7 @@ static Window *new_window(GtkApplication *app) {
         { .name = "pane", .activate = pane_action, .parameter_type = "i" },
         { .name = "move-tab", .activate = move_tab_action },
         { .name = "find", .activate = find_action },
+        { .name = "select-tab", .parameter_type = "i", .state = "0", .change_state = select_tab_action },
     };
     g_action_map_add_action_entries(G_ACTION_MAP(window->window), actions, G_N_ELEMENTS(actions), window);
     window->tabs = ADW_TAB_VIEW(adw_tab_view_new());
@@ -1447,18 +1517,21 @@ static Window *new_window(GtkApplication *app) {
      * DND, a handle would also start a window move. The header's own drag
      * gesture skips tabs instead. */
     GtkWidget *header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    gtk_widget_add_css_class(header, "titlebar");
     gtk_widget_add_css_class(header, "toolbar");
-    GtkGesture *header_drag = gtk_gesture_drag_new();
-    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(header_drag), GDK_BUTTON_PRIMARY);
-    g_signal_connect(header_drag, "drag-begin", G_CALLBACK(header_drag_begin), NULL);
-    g_signal_connect(header_drag, "drag-update", G_CALLBACK(header_drag_update), NULL);
-    gtk_widget_add_controller(header, GTK_EVENT_CONTROLLER(header_drag));
-    GtkGesture *header_click = gtk_gesture_click_new();
-    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(header_click), GDK_BUTTON_PRIMARY);
-    g_signal_connect(header_click, "pressed", G_CALLBACK(header_pressed), NULL);
-    gtk_widget_add_controller(header, GTK_EVENT_CONTROLLER(header_click));
-    gtk_box_append(GTK_BOX(header), gtk_window_controls_new(GTK_PACK_START));
+    if (!system_decorations) {
+        /* The header is the title bar only when the window draws its own. */
+        gtk_widget_add_css_class(header, "titlebar");
+        GtkGesture *header_drag = gtk_gesture_drag_new();
+        gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(header_drag), GDK_BUTTON_PRIMARY);
+        g_signal_connect(header_drag, "drag-begin", G_CALLBACK(header_drag_begin), NULL);
+        g_signal_connect(header_drag, "drag-update", G_CALLBACK(header_drag_update), NULL);
+        gtk_widget_add_controller(header, GTK_EVENT_CONTROLLER(header_drag));
+        GtkGesture *header_click = gtk_gesture_click_new();
+        gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(header_click), GDK_BUTTON_PRIMARY);
+        g_signal_connect(header_click, "pressed", G_CALLBACK(header_pressed), NULL);
+        gtk_widget_add_controller(header, GTK_EVENT_CONTROLLER(header_click));
+        gtk_box_append(GTK_BOX(header), gtk_window_controls_new(GTK_PACK_START));
+    }
     GtkWidget *bar = GTK_WIDGET(adw_tab_bar_new());
     adw_tab_bar_set_view(ADW_TAB_BAR(bar), window->tabs);
     adw_tab_bar_set_autohide(ADW_TAB_BAR(bar), FALSE);
@@ -1502,20 +1575,34 @@ static Window *new_window(GtkApplication *app) {
     gtk_menu_button_set_primary(GTK_MENU_BUTTON(menu_button), TRUE);
     gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(menu_button), G_MENU_MODEL(menu));
     gtk_widget_set_tooltip_text(menu_button, "Main menu");
+    window->tab_menu = g_menu_new();
+    GMenu *context = g_menu_new();
+    g_menu_append_section(context, NULL, G_MENU_MODEL(window->tab_menu));
+    g_object_unref(window->tab_menu); /* Retained by the context menu. */
+    g_menu_append_section(context, NULL, G_MENU_MODEL(menu));
     g_object_unref(menu);
+    window->menu = G_MENU_MODEL(context);
+    g_object_set_data_full(G_OBJECT(window->window), "context-menu", context, g_object_unref);
     gtk_box_append(GTK_BOX(header), menu_button);
-    gtk_box_append(GTK_BOX(header), gtk_window_controls_new(GTK_PACK_END));
+    if (!system_decorations) gtk_box_append(GTK_BOX(header), gtk_window_controls_new(GTK_PACK_END));
     window->toasts = ADW_TOAST_OVERLAY(adw_toast_overlay_new());
     adw_toast_overlay_set_child(window->toasts, GTK_WIDGET(window->tabs));
     GtkWidget *content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_box_append(GTK_BOX(content), header);
+    if (system_decorations) {
+        window->header = header;
+        gtk_widget_add_css_class(header, "compact-tabs");
+        gtk_widget_set_visible(header, FALSE); /* Until a second tab opens. */
+    }
     gtk_box_append(GTK_BOX(content), GTK_WIDGET(window->toasts));
     gtk_widget_set_vexpand(GTK_WIDGET(window->toasts), TRUE);
-    adw_application_window_set_content(ADW_APPLICATION_WINDOW(window->window), content);
+    if (system_decorations) gtk_window_set_child(window->window, content);
+    else adw_application_window_set_content(ADW_APPLICATION_WINDOW(window->window), content);
     /* Measure the requested grid plus chrome, without reading CSS internals.
      * Remove the temporary request so the window can still shrink afterward. */
-    int header_height;
-    gtk_widget_measure(header, GTK_ORIENTATION_VERTICAL, -1, NULL, &header_height, NULL, NULL);
+    int header_height = 0;
+    if (gtk_widget_get_visible(header))
+        gtk_widget_measure(header, GTK_ORIENTATION_VERTICAL, -1, NULL, &header_height, NULL, NULL);
     gtk_widget_set_size_request(content,
         settings.columns * width + 2 * settings.padding,
         settings.rows * ((height * settings.line_height + 99) / 100) + 2 * settings.padding +
@@ -1623,6 +1710,17 @@ int main(int argc, char **argv) {
     g_signal_connect(adw_style_manager_get_default(), "notify::dark", G_CALLBACK(appearance_changed), app);
     g_set_application_name("Zigonaut");
     gtk_window_set_default_icon_name("com.spiralpoint.zigonaut");
+    /* Under the window manager's title bar the tab strip is a second bar, so
+     * keep it about as tall as one button instead of a full header bar. */
+    GtkCssProvider *css = gtk_css_provider_new();
+    gtk_css_provider_load_from_string(css,
+        ".compact-tabs { padding: 2px 6px; }"
+        ".compact-tabs tabbar tabbox { padding-top: 0; padding-bottom: 0; min-height: 28px; }"
+        ".compact-tabs tabbar tab { min-height: 24px; padding: 2px; }"
+        ".compact-tabs button { min-height: 24px; min-width: 24px; padding: 2px; }");
+    gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(css),
+        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(css);
     const GActionEntry actions[] = { { .name = "about", .activate = about } };
     g_action_map_add_action_entries(G_ACTION_MAP(app), actions, G_N_ELEMENTS(actions), app);
     const char *new_tab_keys[] = { "<Control><Shift>t", NULL };

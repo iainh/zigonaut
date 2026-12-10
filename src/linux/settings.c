@@ -23,6 +23,7 @@ static const Field fields[] = {
     FIELD("lightTheme", "Light terminal theme", light_theme, 0, 2, themes),
     FIELD("darkTheme", "Dark terminal theme", dark_theme, 0, 2, themes),
     FIELD("intenseText", "Intense text", intense, 0, 2, intense_styles),
+    FIELD("systemDecorations", "Use window manager title bar (new windows)", system_decorations, 0, 1, NULL),
     FIELD("scrollback", "Scrollback lines", scrollback, 0, 1000000, NULL),
     FIELD("columns", "Initial columns (new windows)", columns, 20, 500, NULL),
     FIELD("rows", "Initial rows (new windows)", rows, 5, 200, NULL),
@@ -387,7 +388,7 @@ void settings_present(GtkWindow *parent, Settings *settings, void (*applied)(gpo
             else g_signal_connect(control, "value-changed", G_CALLBACK(changed), e);
         }
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), f->title);
-        adw_preferences_group_add(i < 7 ? look : behaviour, row);
+        adw_preferences_group_add(i < 8 ? look : behaviour, row);
     }
     AdwPreferencesGroup *profiles = ADW_PREFERENCES_GROUP(adw_preferences_group_new());
     adw_preferences_group_set_title(profiles, "New sessions");
