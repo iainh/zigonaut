@@ -73,7 +73,8 @@ typedef struct {
     GCancellable *clipboard_read;
     int master, columns, rows, cell_width, cell_height, font_size;
     int text_offset; /* Centres the font's natural line in the cell, as on Windows. */
-    gboolean copy_flash, repaint;
+    gboolean copy_flash, repaint, hint_copies;
+    size_t hint_count;
     guint copy_flash_source;
     pid_t child;
     guint read_source, write_source, child_source, search_source, synchronized_source;
@@ -669,6 +670,22 @@ static void draw(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpoin
     cairo_set_source_surface(cr, tab->scene, 0, -offset);
     cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_NEAREST);
     cairo_paint(cr);
+    /* Link hint badges sit above the retained scene, black on amber as on Windows. */
+    for (size_t i = 0; zgtk_hints_active(tab->core) && i < tab->hint_count; i++) {
+        uint16_t column, row;
+        const char *label;
+        size_t length;
+        if (!zgtk_hint_label(tab->core, i, &column, &row, &label, &length)) continue;
+        double left = settings.padding + column * tab->cell_width;
+        double top = settings.padding + row * tab->cell_height - offset;
+        colour(cr, 0xffc400, 1);
+        cairo_rectangle(cr, left, top, (double)length * tab->cell_width, tab->cell_height);
+        cairo_fill(cr);
+        colour(cr, 0x000000, 1);
+        pango_layout_set_text(tab->layout, label, (int)length);
+        cairo_move_to(cr, left, top + tab->text_offset);
+        pango_cairo_show_layout(cr, tab->layout);
+    }
     cairo_restore(cr);
     if (tab->owner->panes->len > 1 && tab->id == zgtk_layout_focused(tab->owner->tree)) {
         GdkRGBA *accent = adw_style_manager_get_accent_color_rgba(
@@ -781,11 +798,56 @@ static void set_font(Tab *tab, int size) {
     gtk_widget_queue_draw(tab->area);
 }
 
+static void uri_opened(GObject *object, GAsyncResult *result, gpointer data);
+
+static void end_hints(Tab *tab) {
+    if (!zgtk_hints_active(tab->core)) return;
+    zgtk_hints_end(tab->core);
+    gtk_widget_queue_draw(tab->area);
+}
+
+/* While hints show, every key goes to them: letters narrow the labels,
+ * Backspace undoes one, and Escape or a mismatch dismisses them. */
+static void hint_key(Tab *tab, guint keyval) {
+    guint lower = gdk_keyval_to_lower(keyval);
+    uint8_t value = keyval == GDK_KEY_Escape ? 27 : keyval == GDK_KEY_BackSpace ? 8 :
+                    lower >= GDK_KEY_a && lower <= GDK_KEY_z ? (uint8_t)('a' + (lower - GDK_KEY_a)) : 0;
+    const char *target;
+    size_t length;
+    switch (zgtk_hints_key(tab->core, value, &target, &length)) {
+    case 1: gtk_widget_queue_draw(tab->area); break;
+    case 2: end_hints(tab); break;
+    case 3:
+        gdk_surface_beep(gtk_native_get_surface(GTK_NATIVE(tab->window->window)));
+        end_hints(tab);
+        break;
+    case 4: {
+        char *uri = g_strndup(target, length);
+        if (tab->hint_copies) {
+            gdk_clipboard_set_text(gtk_widget_get_clipboard(tab->area), uri);
+        } else {
+            GtkUriLauncher *launcher = gtk_uri_launcher_new(uri);
+            gtk_uri_launcher_launch(launcher, tab->window->window, NULL, uri_opened, NULL);
+            g_object_unref(launcher);
+        }
+        g_free(uri);
+        end_hints(tab);
+        break;
+    }
+    default: break;
+    }
+}
+
 static gboolean key_pressed(GtkEventControllerKey *controller, guint keyval,
                             guint keycode, GdkModifierType state, gpointer data) {
     (void)keycode;
     Tab *tab = data;
     guint lower = gdk_keyval_to_lower(keyval);
+    if (zgtk_hints_active(tab->core)) {
+        if (!gdk_key_event_is_modifier(gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller))))
+            hint_key(tab, keyval);
+        return TRUE;
+    }
     if (keyval == GDK_KEY_Control_L || keyval == GDK_KEY_Control_R) {
         update_hover(tab, state | GDK_CONTROL_MASK);
         return TRUE;
@@ -793,6 +855,13 @@ static gboolean key_pressed(GtkEventControllerKey *controller, guint keyval,
     clear_hover(tab);
     if ((state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) == (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) {
         if (lower == GDK_KEY_c) { copy_selection(tab); return TRUE; }
+        if (lower == GDK_KEY_u) {
+            /* Alt copies the chosen link instead of opening it. */
+            tab->hint_copies = (state & GDK_ALT_MASK) != 0;
+            tab->hint_count = zgtk_hints_begin(tab->core);
+            gtk_widget_queue_draw(tab->area);
+            return TRUE;
+        }
         if (lower == GDK_KEY_v) { paste(tab); return TRUE; }
         if (keyval == GDK_KEY_Up || keyval == GDK_KEY_Down) {
             tab->prompt_keys[keyval == GDK_KEY_Down] = keycode;
@@ -887,6 +956,7 @@ static void focus_leave(GtkEventControllerFocus *controller, gpointer data) {
     (void)controller;
     Tab *tab = data;
     cancel_pointer(tab->area, tab);
+    end_hints(tab);
     gtk_im_context_focus_out(tab->im);
     zgtk_focus(tab->core, false);
     gtk_widget_queue_draw(tab->area);
