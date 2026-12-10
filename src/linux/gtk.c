@@ -275,7 +275,8 @@ static gboolean pane_visible(Tab *tab) {
 }
 
 /* Like Windows, a bell sounds at most every 100 ms. A tab the user cannot
- * see is marked as needing attention until it is selected. */
+ * see, including the selected tab of an inactive window, is marked as
+ * needing attention until it is selected or its window is activated. */
 void zgtk_bell(void *host) {
     Tab *tab = host;
     gint64 now = g_get_monotonic_time();
@@ -454,6 +455,8 @@ static gboolean read_output(gint fd, GIOCondition condition, gpointer data) {
     gtk_widget_queue_draw(tab->area);
     schedule_search(tab);
     if (ended) zgtk_program_ended(tab->core);
+    /* As on Windows, a background tab that prints stays marked until selected. */
+    if (tab->page && !adw_tab_page_get_selected(tab->page)) adw_tab_page_set_needs_attention(tab->page, TRUE);
     watch_synchronized_output(tab);
     update_status(tab);
     if (!ended) return G_SOURCE_CONTINUE;
