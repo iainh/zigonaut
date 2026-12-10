@@ -339,6 +339,17 @@ export fn zgtk_program_status(core: *Core, label: [*]u8, capacity: usize, genera
     return @backingInt(record.state) + 1;
 }
 
+/// The latest OSC 7 report, as a NUL-terminated URI. Returns false when none
+/// was reported or it does not fit; the host decides whether it is local.
+export fn zgtk_working_directory(core: *Core, output: [*]u8, capacity: usize) bool {
+    const value = (core.terminal.pwdAlloc(allocator) catch return false) orelse return false;
+    defer allocator.free(value);
+    if (value.len >= capacity) return false;
+    @memcpy(output[0..value.len], value);
+    output[value.len] = 0;
+    return true;
+}
+
 /// The shell exited: transient work ends, and so does any command in flight.
 export fn zgtk_program_ended(core: *Core) void {
     core.terminal.program_status.endProgram();

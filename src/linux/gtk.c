@@ -88,7 +88,7 @@ typedef struct {
 } Tab;
 
 static void new_tab(Window *window);
-static void new_profile_tab(Window *window, const Profile *profile);
+static void new_profile_tab(Window *window, const Profile *profile, const char *directory);
 static Window *new_window(GtkApplication *app);
 static void schedule_search(Tab *tab);
 static void rebuild_layout(Layout *layout);
@@ -1139,7 +1139,7 @@ static void select_tab_action(GSimpleAction *action, GVariant *value, gpointer d
 static void profile_tab_action(GSimpleAction *action, GVariant *parameter, gpointer data) {
     (void)action;
     int index = g_variant_get_int32(parameter);
-    if (index >= 0 && index < settings.profile_count) new_profile_tab(data, &settings.profiles[index]);
+    if (index >= 0 && index < settings.profile_count) new_profile_tab(data, &settings.profiles[index], NULL);
 }
 
 static void apply_tab_settings(Tab *tab) {
@@ -1346,7 +1346,7 @@ fail:
     return FALSE;
 }
 
-static Tab *new_pane(Window *window, Layout *owner, uint64_t id, AdwTabPage *page) {
+static Tab *new_pane(Window *window, Layout *owner, uint64_t id, AdwTabPage *page, const char *directory) {
     static uint64_t next_serial = 1;
     Tab *tab = g_new0(Tab, 1);
     tab->serial = next_serial++;
@@ -1450,7 +1450,9 @@ static Tab *new_pane(Window *window, Layout *owner, uint64_t id, AdwTabPage *pag
     gtk_widget_add_controller(tab->area, wheel);
     zgtk_title(tab, "Terminal", strlen("Terminal"));
     GError *error = NULL;
-    if (!spawn_shell(tab, &owner->profile, &error)) {
+    Profile profile = owner->profile;
+    if (directory) g_strlcpy(profile.directory, directory, sizeof profile.directory);
+    if (!spawn_shell(tab, &profile, &error)) {
         zgtk_title(tab, "Shell failed", strlen("Shell failed"));
         zgtk_feed(tab->core, error->message, strlen(error->message));
         adw_toast_overlay_add_toast(window->toasts, adw_toast_new(error->message));
@@ -1571,10 +1573,11 @@ static void destroy_layout(gpointer data) {
 }
 
 static void new_tab(Window *window) {
-    new_profile_tab(window, &settings.profiles[settings.default_profile]);
+    new_profile_tab(window, &settings.profiles[settings.default_profile], NULL);
 }
 
-static void new_profile_tab(Window *window, const Profile *profile) {
+/* A directory, when given, replaces the profile's for this tab's first pane. */
+static void new_profile_tab(Window *window, const Profile *profile, const char *directory) {
     Layout *layout = g_new0(Layout, 1);
     layout->profile = *profile;
     layout->tree = zgtk_layout_create();
@@ -1582,10 +1585,35 @@ static void new_profile_tab(Window *window, const Profile *profile) {
     layout->panes = g_ptr_array_new();
     layout->content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     g_object_set_data_full(G_OBJECT(layout->content), "layout", layout, destroy_layout);
-    new_pane(window, layout, 1, NULL);
+    new_pane(window, layout, 1, NULL, directory);
     AdwTabPage *page = adw_tab_view_append(window->tabs, layout->content);
     rebuild_layout(layout);
     adw_tab_view_set_selected_page(window->tabs, page);
+}
+
+/* As on Windows, splits and duplicated tabs start where the focused pane's
+ * shell last reported with OSC 7. Only an existing local directory counts;
+ * without one they use the tab's launch directory. */
+static char *reported_directory(Tab *pane) {
+    char uri[4096], *hostname = NULL;
+    if (!zgtk_working_directory(pane->core, uri, sizeof uri)) return NULL;
+    char *path = g_filename_from_uri(uri, &hostname, NULL);
+    gboolean local = !hostname || !*hostname || !g_ascii_strcasecmp(hostname, "localhost") ||
+                     !g_ascii_strcasecmp(hostname, g_get_host_name());
+    if (path && (!local || strlen(path) >= sizeof pane->owner->profile.directory ||
+                 !g_file_test(path, G_FILE_TEST_IS_DIR)))
+        g_clear_pointer(&path, g_free);
+    g_free(hostname);
+    return path;
+}
+
+static void duplicate_tab_action(GSimpleAction *action, GVariant *parameter, gpointer data) {
+    (void)action; (void)parameter;
+    Tab *pane = selected_pane(data);
+    if (!pane) return;
+    char *directory = reported_directory(pane);
+    new_profile_tab(data, &pane->owner->profile, directory);
+    g_free(directory);
 }
 
 static void split_action(GSimpleAction *action, GVariant *parameter, gpointer data) {
@@ -1598,7 +1626,9 @@ static void split_action(GSimpleAction *action, GVariant *parameter, gpointer da
         adw_toast_overlay_add_toast(pane->window->toasts, adw_toast_new("Unable to split pane (maximum 64 panes per tab)"));
         return;
     }
-    Tab *created = new_pane(data, layout, id, pane->page);
+    char *directory = reported_directory(pane);
+    Tab *created = new_pane(data, layout, id, pane->page, directory);
+    g_free(directory);
     set_font(created, pane->font_size);
     rebuild_layout(layout);
 }
@@ -1785,6 +1815,7 @@ static Window *new_window(GtkApplication *app) {
         { .name = "move-tab", .activate = move_tab_action },
         { .name = "find", .activate = find_action },
         { .name = "copy", .activate = copy_action },
+        { .name = "duplicate-tab", .activate = duplicate_tab_action },
         { .name = "paste", .activate = paste_action },
         { .name = "select-tab", .parameter_type = "i", .state = "0", .change_state = select_tab_action },
     };
@@ -1841,6 +1872,7 @@ static Window *new_window(GtkApplication *app) {
     gtk_box_append(GTK_BOX(header), split);
     GMenu *menu = g_menu_new();
     g_menu_append(menu, "New Tab", "win.new-tab");
+    g_menu_append(menu, "Duplicate Tab", "win.duplicate-tab");
     g_menu_append(menu, "Move Tab to New Window", "win.move-tab");
     g_menu_append(menu, "Find", "win.find");
     window->profile_menu = g_menu_new();

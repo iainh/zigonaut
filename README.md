@@ -234,8 +234,10 @@ exits zoom. Closing a pane collapses its split and focuses the preceding pane
 closes the tab/window. The tab's close button and **Close Tab** menu action close
 all its panes. Splits inherit the tab's launch profile and the focused pane's
 font size. Profile edits affect new tabs, not existing tabs or their future
-splits. An empty profile directory inherits the launcher's directory, not a
-running sibling's current directory. Desktop-global shortcuts can reserve
+splits. As on Windows, splits and **Duplicate Tab** start in the directory the
+focused pane's shell last reported with OSC 7 when it is an existing local
+directory; otherwise they use the tab's launch directory. An empty profile
+directory inherits the launcher's directory. Desktop-global shortcuts can reserve
 pane key combinations; use the pane menu actions or adjust desktop bindings.
 
 The main menu's **Move Tab to New Window** preserves every running shell, split

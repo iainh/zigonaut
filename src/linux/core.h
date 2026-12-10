@@ -19,6 +19,8 @@ void zgtk_set_command_notifications(TerminalCore *core, bool enabled);
 enum { STATUS_NONE, STATUS_IDLE, STATUS_WORKING, STATUS_DONE, STATUS_BLOCKED, STATUS_FAILED };
 uint8_t zgtk_program_status(TerminalCore *core, char *label, size_t capacity, uint64_t *generation);
 void zgtk_program_ended(TerminalCore *core);
+/* Latest OSC 7 URI, NUL-terminated; false when absent or longer than capacity. */
+bool zgtk_working_directory(TerminalCore *core, char *output, size_t capacity);
 void zgtk_feed(TerminalCore *core, const char *bytes, size_t length);
 bool zgtk_resize(TerminalCore *core, uint16_t columns, uint16_t rows,
                   uint32_t cell_width, uint32_t cell_height);
