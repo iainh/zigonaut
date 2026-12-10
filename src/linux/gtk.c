@@ -71,7 +71,8 @@ typedef struct {
     guint prompt_keys[2];
     double pointer_x, pointer_y;
     guint reported_buttons;
-    gboolean pointer_inside, selecting, rectangle;
+    gboolean pointer_inside, selecting, rectangle, selection_moved;
+    int selection_column, selection_row; /* Cell where the current drag began. */
     gboolean hover_present;
     int hover_column, hover_row;
 } Tab;
@@ -665,9 +666,17 @@ static void focus_leave(GtkEventControllerFocus *controller, gpointer data) {
 }
 
 static void select_at(Tab *tab, double x, double y, bool begin) {
-    zgtk_select(tab->core, (uint16_t)CLAMP((x - settings.padding) / tab->cell_width, 0, tab->columns - 1),
-                (uint16_t)CLAMP((y - settings.padding) / tab->cell_height + tab->scroll_offset,
-                               0, tab->rows - (tab->scroll_offset > 0 ? 0 : 1)), begin, tab->rectangle);
+    int column = (int)CLAMP((x - settings.padding) / tab->cell_width, 0, tab->columns - 1);
+    int row = (int)CLAMP((y - settings.padding) / tab->cell_height + tab->scroll_offset,
+                         0, tab->rows - (tab->scroll_offset > 0 ? 0 : 1));
+    if (begin) {
+        tab->selection_column = column;
+        tab->selection_row = row;
+        tab->selection_moved = FALSE;
+    } else if (column != tab->selection_column || row != tab->selection_row) {
+        tab->selection_moved = TRUE;
+    }
+    zgtk_select(tab->core, (uint16_t)column, (uint16_t)row, begin, tab->rectangle);
     gtk_widget_queue_draw(tab->area);
 }
 static void clear_hover(Tab *tab) {
@@ -802,6 +811,9 @@ static gboolean pointer_button(GtkEventControllerLegacy *controller, GdkEvent *e
         } else if (button == 1 && tab->selecting) {
             select_at(tab, to.x, to.y, false);
             tab->selecting = FALSE;
+            /* Copy on select, but a plain click must not replace the clipboard
+             * with the single cell it selects. */
+            if (tab->selection_moved) zgtk_copy(tab->core);
         }
         return TRUE;
     }
