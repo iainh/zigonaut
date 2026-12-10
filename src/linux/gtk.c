@@ -89,6 +89,7 @@ static void focus_layout(Layout *layout);
 static void clear_hover(Tab *tab);
 static void update_hover(Tab *tab, GdkModifierType state);
 static void cancel_pointer(GtkWidget *widget, gpointer data);
+static void show_menu(Tab *tab, double x, double y);
 
 static Tab *pane_by_id(Layout *layout, uint64_t id) {
     for (guint i = 0; i < layout->panes->len; i++) {
@@ -595,6 +596,20 @@ static gboolean key_pressed(GtkEventControllerKey *controller, guint keyval,
         }
     }
     if ((state & GDK_SHIFT_MASK) && keyval == GDK_KEY_Insert) { paste(tab); return TRUE; }
+    if ((state & GDK_CONTROL_MASK) && keyval == GDK_KEY_Insert) { zgtk_copy(tab->core); return TRUE; }
+    if (keyval == GDK_KEY_Menu || ((state & GDK_SHIFT_MASK) && keyval == GDK_KEY_F10)) {
+        show_menu(tab, settings.padding, settings.padding);
+        return TRUE;
+    }
+    /* Ctrl+1 to Ctrl+9 select a tab by position, as on Windows. */
+    if ((state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_ALT_MASK)) == GDK_CONTROL_MASK &&
+        keyval >= GDK_KEY_1 && keyval <= GDK_KEY_9) {
+        int index = (int)(keyval - GDK_KEY_1);
+        if (index < adw_tab_view_get_n_pages(tab->window->tabs)) {
+            adw_tab_view_set_selected_page(tab->window->tabs, adw_tab_view_get_nth_page(tab->window->tabs, index));
+            return TRUE;
+        }
+    }
     if (state & GDK_CONTROL_MASK) {
         if (keyval == GDK_KEY_plus || keyval == GDK_KEY_equal) { set_font(tab, tab->font_size + 1); return TRUE; }
         if (keyval == GDK_KEY_minus) { set_font(tab, tab->font_size - 1); return TRUE; }
@@ -821,6 +836,8 @@ static void update_tab_menu(Window *window) {
 
 static void show_menu(Tab *tab, double x, double y) {
     update_tab_menu(tab->window);
+    GAction *copy = g_action_map_lookup_action(G_ACTION_MAP(tab->window->window), "copy");
+    g_simple_action_set_enabled(G_SIMPLE_ACTION(copy), zgtk_has_selection(tab->core));
     if (!tab->menu) {
         tab->menu = gtk_popover_menu_new_from_model(NULL);
         gtk_popover_set_has_arrow(GTK_POPOVER(tab->menu), FALSE);
@@ -1034,6 +1051,16 @@ static void close_pane_action(GSimpleAction *action, GVariant *parameter, gpoint
     g_ptr_array_remove(layout->panes, pane);
     rebuild_layout(layout);
     g_object_unref(pane->content);
+}
+static void copy_action(GSimpleAction *action, GVariant *parameter, gpointer data) {
+    (void)action; (void)parameter;
+    Tab *tab = selected_pane(data);
+    if (tab) zgtk_copy(tab->core);
+}
+static void paste_action(GSimpleAction *action, GVariant *parameter, gpointer data) {
+    (void)action; (void)parameter;
+    Tab *tab = selected_pane(data);
+    if (tab) paste(tab);
 }
 static void find_action(GSimpleAction *action, GVariant *parameter, gpointer data) {
     (void)action; (void)parameter;
@@ -1559,13 +1586,16 @@ static Window *new_window(GtkApplication *app) {
         { .name = "pane", .activate = pane_action, .parameter_type = "i" },
         { .name = "move-tab", .activate = move_tab_action },
         { .name = "find", .activate = find_action },
+        { .name = "copy", .activate = copy_action },
+        { .name = "paste", .activate = paste_action },
         { .name = "select-tab", .parameter_type = "i", .state = "0", .change_state = select_tab_action },
     };
     g_action_map_add_action_entries(G_ACTION_MAP(window->window), actions, G_N_ELEMENTS(actions), window);
     window->tabs = ADW_TAB_VIEW(adw_tab_view_new());
     adw_tab_view_set_shortcuts(window->tabs,
         ADW_TAB_VIEW_SHORTCUT_CONTROL_PAGE_UP | ADW_TAB_VIEW_SHORTCUT_CONTROL_PAGE_DOWN |
-        ADW_TAB_VIEW_SHORTCUT_CONTROL_SHIFT_PAGE_UP | ADW_TAB_VIEW_SHORTCUT_CONTROL_SHIFT_PAGE_DOWN);
+        ADW_TAB_VIEW_SHORTCUT_CONTROL_SHIFT_PAGE_UP | ADW_TAB_VIEW_SHORTCUT_CONTROL_SHIFT_PAGE_DOWN |
+        ADW_TAB_VIEW_SHORTCUT_CONTROL_TAB | ADW_TAB_VIEW_SHORTCUT_CONTROL_SHIFT_TAB);
     g_signal_connect(window->tabs, "notify::selected-page", G_CALLBACK(switched), window);
     g_signal_connect(window->tabs, "page-attached", G_CALLBACK(page_attached), window);
     g_signal_connect(window->tabs, "page-detached", G_CALLBACK(page_detached), window);
@@ -1640,6 +1670,19 @@ static Window *new_window(GtkApplication *app) {
     gtk_widget_set_tooltip_text(menu_button, "Main menu");
     window->tab_menu = g_menu_new();
     GMenu *context = g_menu_new();
+    /* The terminal handles its clipboard keys, so these only label the items:
+     * application accelerators would also fire while Find has focus. */
+    GMenu *clipboard = g_menu_new();
+    const char *clipboard_items[][3] = {
+        { "Copy", "win.copy", "<Control><Shift>c" }, { "Paste", "win.paste", "<Control><Shift>v" } };
+    for (guint i = 0; i < G_N_ELEMENTS(clipboard_items); i++) {
+        GMenuItem *item = g_menu_item_new(clipboard_items[i][0], clipboard_items[i][1]);
+        g_menu_item_set_attribute(item, "accel", "s", clipboard_items[i][2]);
+        g_menu_append_item(clipboard, item);
+        g_object_unref(item);
+    }
+    g_menu_append_section(context, NULL, G_MENU_MODEL(clipboard));
+    g_object_unref(clipboard);
     g_menu_append_section(context, NULL, G_MENU_MODEL(window->tab_menu));
     g_object_unref(window->tab_menu); /* Retained by the context menu. */
     g_menu_append_section(context, NULL, G_MENU_MODEL(menu));
