@@ -323,6 +323,8 @@ with tempfile.TemporaryDirectory(prefix="zigonaut-pointer-") as directory:
             move(4, 6, 1)
             start = len(data(second))
             old_window = window
+            # The transferred tab keeps its title, the fixture's process name.
+            title = subprocess.run(["xdotool", "getwindowname", window], capture_output=True, text=True).stdout.strip()
             xdo("mousedown", 1, "key", "F10")
             time.sleep(0.2)
             xdo("key", "Home", "Down", "Return")
@@ -333,7 +335,7 @@ with tempfile.TemporaryDirectory(prefix="zigonaut-pointer-") as directory:
                                         capture_output=True, text=True)
                 destination[:] = [candidate for candidate in result.stdout.splitlines() if candidate != old_window and
                                   subprocess.run(["xdotool", "getwindowname", candidate], capture_output=True,
-                                                 text=True).stdout.strip() == "Terminal"]
+                                                 text=True).stdout.strip() == title]
                 return bool(destination)
 
             wait_for(transferred, "split tab transferred")

@@ -189,7 +189,11 @@ rectangular selection with `Alt`, clipboard copy/paste, shell-quoted file drops,
 titles, scrollback search, shell-prompt navigation, and font zoom. The initial
 Default profile starts `$SHELL` interactively, falling back to `/bin/sh` when it
 is unset, relative or not executable, and inherits the launcher's working directory.
-Shell exit leaves its final output visible until you close the pane.
+As on Windows, a pane closes when its shell exits successfully; the last pane
+closes its tab and the last tab its window. A shell that fails or is killed
+leaves its final output visible, titled **Shell exited**, until you close the
+pane. Turn on **Keep panes open after the shell exits** under Settings >
+Terminal to keep every exited pane open.
 
 Open **Settings** (`Ctrl+,`) to edit font family/size, line height, padding,
 colour scheme, light/dark terminal themes (Rasmus and the 16 themes bundled
@@ -227,8 +231,10 @@ edge to move it there. The half it will take is shaded, and both terminals keep
 running. Drag native
 GTK dividers to resize panes; dragging snaps to the
 focused terminal's cell size. Click a terminal or use directional/cyclic focus
-shortcuts to choose a pane. An accent border marks the focused pane, whose shell
-title also becomes the tab title. Resize shortcuts move the nearest divider on
+shortcuts to choose a pane. An accent border marks the focused pane, whose title
+also becomes the tab title. As on macOS, that is the title a program sets with
+OSC 0 or 2, or otherwise the name of the pane's foreground process, such as
+`bash` at the prompt or `vim` while editing. Resize shortcuts move the nearest divider on
 that axis by 5%; equalize distributes space among same-axis panes. Pane zoom
 shows only the focused pane without closing or stopping its siblings, follows
 focus changes and restores the layout when toggled off. Splitting or resizing

@@ -91,7 +91,7 @@ with tempfile.TemporaryDirectory(prefix="zigonaut-settings-") as directory:
         def start():
             global app
             app = subprocess.Popen([executable], cwd=root, env=env, stdout=log, stderr=log)
-            wait_for(lambda: any(n.getRoleName() == "frame" and n.name == "Terminal" for n in nodes()), "terminal window")
+            wait_for(lambda: any(n.getRoleName() == "frame" and n.name == "sh" for n in nodes()), "terminal window titled by its shell")
             window = xdo("search", "--onlyvisible", "--pid", app.pid).splitlines()[0]
             xdo("windowfocus", "--sync", window)
             return window

@@ -14,6 +14,7 @@ typedef struct {
     int font_size, line_height, padding_x, padding_y, scheme, light_theme, dark_theme;
     int scrollback, columns, rows, intense, clipboard, clipboard_limit, system_decorations;
     int command_notifications, font_weight, intense_weight, centred, padding_colour, tint_panes;
+    int hold_on_exit; /* Keep a pane open after its shell exits cleanly. */
     int opacity, opacity_cells; /* Background opacity percent, and whether coloured cells share it. */
     int palette[ZGTK_PALETTE_SIZE]; /* 0xRRGGBB, or -1 to use the theme's colour. */
     int profile_count, default_profile;

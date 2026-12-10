@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory(prefix="zigonaut-gtk-") as directory:
             wait_for(find_window, "GTK window")
             window = window[0]
             xdo("windowfocus", "--sync", window)
-            wait_for(lambda: xdo("getwindowname", window) == "Terminal", "initial window title")
+            wait_for(lambda: xdo("getwindowname", window) == "sh", "initial title names the shell process")
 
             def command(text):
                 xdo("type", "--clearmodifiers", "--delay", 1, text)
@@ -95,11 +95,14 @@ with tempfile.TemporaryDirectory(prefix="zigonaut-gtk-") as directory:
             def find_new_window():
                 result = xdo("search", "--onlyvisible", "--pid", app.pid)
                 new_windows[:] = [candidate for candidate in result.splitlines()
-                                  if candidate != window and xdo("getwindowname", candidate) == "Terminal"]
+                                  if candidate != window and xdo("getwindowname", candidate) == "sh"]
                 return bool(new_windows)
 
             wait_for(find_new_window, "new independent window")
             xdo("windowfocus", "--sync", new_windows[0])
+            command("sleep 1")
+            wait_for(lambda: xdo("getwindowname", new_windows[0]) == "sleep", "title names the foreground command")
+            wait_for(lambda: xdo("getwindowname", new_windows[0]) == "sh", "title returns to the shell")
             command("echo $$ > new-window.pid")
             new_window_pid = int(contents("new-window.pid"))
             children.append(new_window_pid)
@@ -275,10 +278,7 @@ with tempfile.TemporaryDirectory(prefix="zigonaut-gtk-") as directory:
             assert contents("bottom-transferred") == f"{bottom} bottom"
             command("exit")
             wait_for(lambda: not alive(bottom), "nested pane shell exit reaped")
-            wait_for(lambda: xdo("getwindowname", window) == "Shell exited", "exited pane retained")
-            xdo("key", "ctrl+shift+Return")
-            xdo("key", "ctrl+shift+w")
-            wait_for(lambda: xdo("getwindowname", window) == "Right pane", "closing nested pane collapses split and focuses neighbour")
+            wait_for(lambda: xdo("getwindowname", window) == "Right pane", "cleanly exited pane closes and focuses its neighbour")
             assert alive(first) and alive(right) and alive(second)
             xdo("key", "ctrl+shift+w")
             wait_for(lambda: not alive(right), "closed pane shell reaped")
@@ -290,13 +290,21 @@ with tempfile.TemporaryDirectory(prefix="zigonaut-gtk-") as directory:
             xdo("windowfocus", "--sync", window)
             xdo("key", "ctrl+shift+t")
             time.sleep(0.2)
+            command("echo $$ > failed.pid; exit 3")
+            failed = int(contents("failed.pid"))
+            children.append(failed)
+            wait_for(lambda: not alive(failed), "failed shell exit reaped")
+            wait_for(lambda: xdo("getwindowname", window) == "Shell exited", "failed shell output retained")
+            xdo("key", "ctrl+shift+w")
+            wait_for(lambda: xdo("getwindowname", window) == "Second session", "retained tab closed")
+            xdo("key", "ctrl+shift+t")
+            time.sleep(0.2)
             command("echo $$ > exited.pid; exit")
             exited = int(contents("exited.pid"))
             children.append(exited)
             wait_for(lambda: not alive(exited), "normal shell exit reaped")
-            wait_for(lambda: xdo("getwindowname", window) == "Shell exited", "final shell output retained")
+            wait_for(lambda: xdo("getwindowname", window) == "Second session", "cleanly exited tab closes")
             assert app.poll() is None
-            xdo("key", "ctrl+shift+w")
             window = move_to_window("Second session")
             command("trap '' HUP; echo ready > stubborn")
             assert contents("stubborn") == "ready"
