@@ -8,12 +8,17 @@ All notable changes to Zigonaut will be documented in this file.
 
 - A Linux frontend drawn with wstk, the WayStep Toolkit, used instead of
   GTK when running under WayStep in builds with `-Dwaystep`. It has tabs, selection,
-  clipboard, mouse reporting, font zoom, a context menu and a Preferences
-  window; `ZIGONAUT_UI=gtk` keeps GTK.
+  clipboard, mouse reporting, Kitty images, font zoom, a context menu and a
+  Preferences window; `ZIGONAUT_UI=gtk` keeps GTK.
 
 ### Changed
 
 - Updated source builds to Zig 0.17.1.
+
+### Fixed
+
+- Drew Kitty images sent as raw RGB (`f=24`), such as the inline images Amp
+  shows, which every frontend left blank.
 
 ## [0.13.0] - 2026-11-22
 

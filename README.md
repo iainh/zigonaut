@@ -355,12 +355,12 @@ already open; turning it off restores the theme background everywhere.
 background, while the header stays solid. As on Windows, cells with their own
 background colour stay opaque unless **Transparent cell colours** is on; text
 is always drawn opaque. The compositor must support translucent windows.
-Kitty images use the shared supported subset: in-memory RGBA and PNG transport,
-source crops, scaling and Unicode placeholders. Images composite above text and
-below the cursor, clipped to each pane's terminal grid; raw RGB-format images
-and negative-z placements remain unsupported. Converted Cairo surfaces use a
-per-pane cache bounded to eight images and 32 MiB. Shared image transport and
-resource limits still apply.
+Kitty images use the shared supported subset: in-memory RGB, RGBA and PNG
+transport, optionally zlib-compressed, source crops, scaling and Unicode
+placeholders. Images composite above text and below the cursor, clipped to each
+pane's terminal grid; negative-z placements remain unsupported. Converted Cairo
+surfaces use a per-pane cache bounded to eight images and 32 MiB. Shared image
+transport and resource limits still apply.
 The app keeps GTK's default renderer selection. The image pixel suite defaults
 to Cairo for deterministic headless checks.
 OSC clipboard writes are disabled by default; enabling them allows terminal
@@ -416,7 +416,7 @@ The WayStep frontend reads the same settings file and draws the same terminal
 engine: a row of tabs over the terminal shown, with the default profile's
 shell in each, font fallback, text styles, true colour, wide characters,
 copy-on-select drag selection with the same multi-click units, mouse reporting,
-scrollback, clipboard copy and paste, and font zoom. `Ctrl+Shift+T` and
+scrollback, Kitty images, clipboard copy and paste, and font zoom. `Ctrl+Shift+T` and
 `Ctrl+Shift+W` open and close tabs, `Ctrl+Page Up`/`Page Down` and
 `Ctrl+1`–`Ctrl+9` change them, and the copy, paste and zoom keys are GTK's.
 A right click (or the Menu key) opens a menu with Copy, Paste, new tabs for
@@ -424,10 +424,10 @@ each profile, Close Tab, the open tabs and **Preferences…**, which `Ctrl+,`
 also opens. Preferences has Appearance, Terminal and Profiles pages, saves
 each valid change to the same `settings.ini` as GTK, and updates open
 terminals at once; an invalid edit says why and leaves the saved settings
-alone. wstk has no dark appearance, so the **System** colour
-scheme uses the light terminal theme. Splits, search, link hints and opening
-links, palette overrides, Kitty images, input methods, desktop notifications,
-progress and background opacity are GTK-only for now.
+alone. wstk has no dark appearance, so the **System** colour scheme uses the
+light terminal theme. Splits, search, link hints and opening links, palette
+overrides, input methods, desktop notifications, progress and background
+opacity are GTK-only for now.
 
 ### Requirements
 

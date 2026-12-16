@@ -104,7 +104,7 @@ with tempfile.TemporaryDirectory(prefix="zigonaut-images-") as directory:
             frame += at(3, 3) + kitty("a=T,f=32,s=3,v=2,i=7,c=18,r=6,C=1", rgba)
             frame += at(3, 25) + kitty("a=T,f=100,i=8,c=8,r=4,x=1,y=1,w=1,h=1,C=1", png.getvalue())
             frame += at(9, 3) + kitty("a=T,f=32,s=1,v=1,i=9,c=8,r=3,C=1", bytes([35, 170, 230, 255]))
-            # Shared snapshots intentionally omit non-RGBA and negative-z images.
+            # Raw RGB is widened to opaque RGBA; negative-z images are omitted.
             frame += at(9, 15) + kitty("a=T,f=24,s=1,v=1,i=11,c=2,r=1,C=1", bytes([11, 22, 33]))
             frame += at(10, 15) + kitty("a=T,f=32,s=1,v=1,i=12,c=2,r=1,C=1,z=-1", bytes([44, 55, 66, 255]))
             frame += kitty("a=T,U=1,f=32,s=1,v=1,i=10,c=1,r=1", bytes([190, 50, 170, 255]))
@@ -117,7 +117,8 @@ with tempfile.TemporaryDirectory(prefix="zigonaut-images-") as directory:
             assert bounds(image, (69, 44, 27)), "PNG crop/quarter-alpha"
             assert bounds(image, (20, 60, 210)), "Asymmetric bottom row"
             assert bounds(image, (35, 170, 230)), "Solid RGBA transport"
-            assert not bounds(image, (11, 22, 33)) and not bounds(image, (44, 55, 66)), "Shared subset changed"
+            assert bounds(image, (11, 22, 33)), "Raw RGB transport"
+            assert not bounds(image, (44, 55, 66)), "Negative-z image drawn above text"
             assert bounds(image, (190, 50, 170)), "Unicode placeholder"
             blue_region = bounds(image, (35, 170, 230))
             emit(at(10, 4) + b"\x1b[6 q\x1b[?25h")
@@ -228,7 +229,7 @@ with tempfile.TemporaryDirectory(prefix="zigonaut-images-") as directory:
             print("Kitty GTK E2E passed at native 2x: RGBA/PNG, exact alpha and crop pixels, Unicode placeholder, "
                   "cursor/Find layering, same-ID replacement, deletion, scrollback, isolated split images, zoom, "
                   f"font image width {before[2] - before[0]} → {after[2] - after[0]} px, distinct-window tab transfer; "
-                  "raw RGB and negative-z omissions preserved")
+                  "raw RGB drawn and negative-z omission preserved")
         finally:
             if recording:
                 recording.communicate(b"q", timeout=10)

@@ -684,11 +684,22 @@ pub const Terminal = struct {
             self.images_held = terminal.render_held;
         }
 
-        fn retainImage(self: *RenderSnapshot, allocator: std.mem.Allocator, source: OwnedImage) !usize {
+        /// Copies RGBA pixels, or widens raw RGB ones (`rgb`) to opaque RGBA.
+        fn ownPixels(allocator: std.mem.Allocator, pixels: []const u8, rgb: bool) ![]u8 {
+            if (!rgb) return allocator.dupe(u8, pixels);
+            const out = try allocator.alloc(u8, pixels.len / 3 * 4);
+            for (0..pixels.len / 3) |i| {
+                out[i * 4 ..][0..3].* = pixels[i * 3 ..][0..3].*;
+                out[i * 4 + 3] = 255;
+            }
+            return out;
+        }
+
+        fn retainImage(self: *RenderSnapshot, allocator: std.mem.Allocator, source: OwnedImage, rgb: bool) !usize {
             for (self.images.items, 0..) |*image, index| {
                 if (image.image_id != source.image_id) continue;
                 if (image.generation != source.generation or image.width != source.width or image.height != source.height) {
-                    const pixels = try allocator.dupe(u8, source.pixels);
+                    const pixels = try ownPixels(allocator, source.pixels, rgb);
                     allocator.free(image.pixels);
                     image.* = source;
                     image.pixels = pixels;
@@ -698,7 +709,7 @@ pub const Terminal = struct {
                 return index;
             }
             var image = source;
-            image.pixels = try allocator.dupe(u8, source.pixels);
+            image.pixels = try ownPixels(allocator, source.pixels, rgb);
             errdefer allocator.free(image.pixels);
             image.used = true;
             try self.images.append(allocator, image);
@@ -718,7 +729,7 @@ pub const Terminal = struct {
                 const held = &terminal.held_snapshot;
                 for (held.placements.items) |placement| {
                     var owned = placement;
-                    owned.image_index = try self.retainImage(allocator, held.images.items[placement.image_index]);
+                    owned.image_index = try self.retainImage(allocator, held.images.items[placement.image_index], false);
                     try self.placements.append(allocator, owned);
                 }
                 return;
@@ -754,8 +765,12 @@ pub const Terminal = struct {
                     vt.ghostty_kitty_graphics_image_get(handle, vt.GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_GENERATION, &generation) != vt.GHOSTTY_SUCCESS or
                     vt.ghostty_kitty_graphics_image_get(handle, vt.GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_FORMAT, &format) != vt.GHOSTTY_SUCCESS or
                     vt.ghostty_kitty_graphics_image_get(handle, vt.GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_PIXELS, &pixels) != vt.GHOSTTY_SUCCESS) continue;
-                const expected = std.math.mul(usize, std.math.mul(usize, width, height) catch continue, 4) catch continue;
-                if (format != vt.GHOSTTY_KITTY_IMAGE_FORMAT_RGBA or expected != pixels.len or pixels.len > kitty_image_limit or pixels.ptr == null) continue;
+                // Raw RGB (f=24) is widened to RGBA when the snapshot copies it.
+                const rgb = format == vt.GHOSTTY_KITTY_IMAGE_FORMAT_RGB;
+                if (!rgb and format != vt.GHOSTTY_KITTY_IMAGE_FORMAT_RGBA) continue;
+                const count = std.math.mul(usize, width, height) catch continue;
+                const rgba_bytes = std.math.mul(usize, count, 4) catch continue;
+                if (count * @as(usize, if (rgb) 3 else 4) != pixels.len or rgba_bytes > kitty_image_limit or pixels.ptr == null) continue;
                 var info: vt.GhosttyKittyGraphicsPlacementRenderInfo = std.mem.zeroes(vt.GhosttyKittyGraphicsPlacementRenderInfo);
                 info.size = @sizeOf(vt.GhosttyKittyGraphicsPlacementRenderInfo);
                 if (vt.ghostty_kitty_graphics_placement_render_info(iterator, handle, terminal.terminal, &info) != vt.GHOSTTY_SUCCESS) continue;
@@ -768,7 +783,7 @@ pub const Terminal = struct {
                     .width = width,
                     .height = height,
                     .pixels = pixels.ptr[0..pixels.len],
-                });
+                }, rgb);
                 if (virtual) {
                     var placement_id: u32 = 0;
                     try check(vt.ghostty_kitty_graphics_placement_get(iterator, vt.GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_PLACEMENT_ID, &placement_id));
@@ -4380,6 +4395,25 @@ test "render snapshots resolve Kitty Unicode placeholders" {
     try std.testing.expectEqual(@as(u32, 0), placement.x_offset);
     try std.testing.expectEqual(@as(u32, 4), placement.y_offset);
     try std.testing.expectEqual(@as(usize, 0), snapshot.cells.items[0].value(&snapshot.rows.items[0], 0, 0).codepoints.len);
+}
+
+test "render snapshots widen chunked zlib RGB images to opaque RGBA" {
+    var terminal = try Terminal.init(4, 2, theme.rasmus);
+    defer terminal.deinit();
+    try terminal.resize(4, 2, 8, 16);
+    // As Amp sends images: zlib-compressed RGB in chunks, shown through
+    // Unicode placeholders. The pixels are red, then blue.
+    terminal.feed("\x1b_Gq=2,a=T,U=1,f=24,o=z,s=2,v=1,i=5,c=2,r=1,m=1;eJz7zwAE\x1b\\\x1b_Gm=0;/wEG/wH/\x1b\\");
+    terminal.feed("\x1b[38;2;0;0;5m\xf4\x8e\xbb\xae\xcc\x85\xcc\x85\xf4\x8e\xbb\xae\xcc\x85\xcc\x8d\x1b[39m");
+
+    var snapshot = Terminal.RenderSnapshot{};
+    defer snapshot.deinit(std.testing.allocator);
+    try snapshot.capture(std.testing.allocator, &terminal);
+
+    try std.testing.expectEqual(@as(usize, 1), snapshot.images.items.len);
+    try std.testing.expectEqual(@as(u32, 5), snapshot.images.items[0].image_id);
+    try std.testing.expectEqualSlices(u8, &.{ 255, 0, 0, 255, 0, 0, 255, 255 }, snapshot.images.items[0].pixels);
+    try std.testing.expectEqual(@as(usize, 2), snapshot.placements.items.len);
 }
 
 test "Kitty Unicode placeholders resolve 32-bit image and placement IDs across cells" {

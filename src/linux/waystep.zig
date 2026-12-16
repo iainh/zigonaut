@@ -13,8 +13,7 @@
 //! Ctrl+0 restores it.
 //!
 //! Not here yet, unlike in GTK: splits, search, link hints and opening
-//! links, the settings window, Kitty images, input methods, notifications
-//! and progress.
+//! links, the settings window, input methods, notifications and progress.
 
 const std = @import("std");
 const c = @import("waystep-c");
@@ -91,6 +90,34 @@ const Pane = struct {
     /// being drawn.
     background: u32 = 0,
     scroll_px: i32 = 0,
+    /// The terminal's Kitty images as the toolkit draws them, most recently
+    /// used last.
+    images: std.ArrayList(CachedImage) = .empty,
+
+    const CachedImage = struct { id: u32, generation: u64, width: u32, height: u32, image: *toolkit.raster.Image };
+    /// As many images as GTK keeps per pane.
+    const max_images = 8;
+
+    /// `image`'s pixels as a toolkit image, converted once per generation.
+    fn imageFor(pane: *Pane, image: *const TerminalImage) ?*toolkit.raster.Image {
+        for (pane.images.items, 0..) |entry, i| {
+            if (entry.id != image.image_id) continue;
+            if (entry.generation == image.generation and entry.width == image.width and entry.height == image.height) {
+                _ = pane.images.orderedRemove(i);
+                pane.images.appendAssumeCapacity(entry);
+                return entry.image;
+            }
+            entry.image.release();
+            _ = pane.images.orderedRemove(i);
+            break;
+        }
+        if (pane.images.items.len == max_images) pane.images.orderedRemove(0).image.release();
+        pane.images.ensureTotalCapacity(gpa, max_images) catch return null;
+        const img = toolkit.raster.Image.create(gpa, image.width, image.height, true) catch return null;
+        @memcpy(img.pixels(), image.pixels[0..image.length]);
+        pane.images.appendAssumeCapacity(.{ .id = image.image_id, .generation = image.generation, .width = image.width, .height = image.height, .image = img });
+        return img;
+    }
 
     fn create(app: *App, profile: *const native.Profile) !*Pane {
         const pane = try gpa.create(Pane);
@@ -276,6 +303,8 @@ const Pane = struct {
             }
         }
         core.zgtk_destroy(pane.core);
+        for (pane.images.items) |entry| entry.image.release();
+        pane.images.deinit(gpa);
         pane.title.deinit(gpa);
         gpa.free(pane.shell_name);
         pane.pending.deinit(gpa);
@@ -335,6 +364,8 @@ const App = struct {
     /// While a frame is drawn: its canvas, clipped to the terminal, and
     /// where the grid starts.
     canvas: ?ui.Canvas = null,
+    /// The frame's paint, which draws images sharp on a scaled output.
+    frame_paint: ?*ui.Paint = null,
     left: i32 = 0,
     top: i32 = 0,
     // ---- the pointer over the terminal ----
@@ -979,6 +1010,8 @@ const App = struct {
 
     fn paint(ctx: *anyopaque, p: *ui.Paint) ?Rect {
         const app: *App = @ptrCast(@alignCast(ctx));
+        app.frame_paint = p;
+        defer app.frame_paint = null;
         app.ui.begin(.none, p.surface());
         app.pass();
         app.ui.end();
@@ -1037,7 +1070,38 @@ fn hostClipboard(host: ?*anyopaque, bytes: [*]const u8, length: usize) callconv(
 fn hostIgnore(_: ?*anyopaque) callconv(.c) void {}
 fn hostNotify(_: ?*anyopaque, _: [*]const u8, _: usize, _: [*]const u8, _: usize) callconv(.c) void {}
 fn hostProgress(_: ?*anyopaque, _: bool, _: u8, _: u8) callconv(.c) void {}
-fn drawImage(_: ?*anyopaque, _: *const @import("images.zig").c.TerminalImage) callconv(.c) void {}
+const TerminalImage = native.TerminalImage;
+
+/// Draws the crop of a Kitty image the terminal places, scaled to its
+/// cells, clipped to the grid as GTK clips it. The toolkit draws whole
+/// images, so the whole image is drawn at the crop's scale where the crop
+/// lands, and clipped to the crop.
+fn drawImage(host: ?*anyopaque, image: *const TerminalImage) callconv(.c) void {
+    const pane = paneOf(host);
+    const app = pane.app;
+    const p = app.frame_paint orelse return;
+    const cv = app.canvas orelse return;
+    if (image.pixels == null or image.width == 0 or image.height == 0 or
+        image.length != @as(usize, image.width) * image.height * 4 or
+        image.source_width == 0 or image.source_height == 0 or image.pixel_width == 0 or image.pixel_height == 0 or
+        image.source_x > image.width or image.source_width > image.width - image.source_x or
+        image.source_y > image.height or image.source_height > image.height - image.source_y) return;
+    const left = app.left + image.viewport_col * app.cell_w + @as(i32, @intCast(image.x_offset));
+    const top = app.top + image.viewport_row * app.cell_h + @as(i32, @intCast(image.y_offset)) - pane.scroll_px;
+    const crop: Rect = .{ .x = left, .y = top, .w = @intCast(image.pixel_width), .h = @intCast(image.pixel_height) };
+    // The grid, with the row that fractional scrolling brings in.
+    const grid: Rect = .{ .x = app.left, .y = app.top, .w = @as(i32, pane.columns) * app.cell_w, .h = (@as(i32, pane.rows) + 1) * app.cell_h };
+    const sx = @as(f64, @floatFromInt(image.pixel_width)) / @as(f64, @floatFromInt(image.source_width));
+    const sy = @as(f64, @floatFromInt(image.pixel_height)) / @as(f64, @floatFromInt(image.source_height));
+    const whole: Rect = .{
+        .x = left - @as(i32, @intFromFloat(@round(@as(f64, @floatFromInt(image.source_x)) * sx))),
+        .y = top - @as(i32, @intFromFloat(@round(@as(f64, @floatFromInt(image.source_y)) * sy))),
+        .w = @intFromFloat(@round(@as(f64, @floatFromInt(image.width)) * sx)),
+        .h = @intFromFloat(@round(@as(f64, @floatFromInt(image.height)) * sy)),
+    };
+    const img = pane.imageFor(image) orelse return;
+    p.drawImage(cv.within(grid).within(crop), img, whole);
+}
 
 /// Each frame is drawn whole, so there is no retained scene to shift.
 fn shiftScene(_: ?*anyopaque, _: i32, _: u16, _: u32) callconv(.c) bool {
