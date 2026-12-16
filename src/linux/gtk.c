@@ -257,6 +257,34 @@ static PangoLayout *cell_layout(Tab *tab, const char *text, size_t length, uint1
     return layout;
 }
 
+/* Box Drawing and Block Elements fill their cells exactly, at the scene's
+ * device pixels, in the current source colour, instead of the font's glyphs,
+ * which leave seams between rows. False for any other text. */
+static gboolean draw_pseudographics(Tab *tab, cairo_t *cr, const char *text, size_t length,
+                                    double left, double top, int width) {
+    /* U+2500 to U+259F are E2 94..96 xx in UTF-8; anything else is text. */
+    if (length != 3 || (uint8_t)text[0] != 0xe2 || (uint8_t)text[1] < 0x94 || (uint8_t)text[1] > 0x96) return FALSE;
+    int scale = tab->scene_scale > 0 ? tab->scene_scale : 1;
+    int w = width * scale, h = tab->cell_height * scale;
+    if (w <= 0 || h <= 0 || w > 4096 || h > 4096) return FALSE;
+    cairo_surface_t *mask = cairo_image_surface_create(CAIRO_FORMAT_A8, w, h);
+    if (cairo_surface_status(mask) != CAIRO_STATUS_SUCCESS) {
+        cairo_surface_destroy(mask);
+        return FALSE;
+    }
+    cairo_surface_flush(mask);
+    int stride = cairo_image_surface_get_stride(mask);
+    gboolean drawn = zgtk_pseudographics(text, length, (uint16_t)w, (uint16_t)h, (size_t)stride,
+                                         cairo_image_surface_get_data(mask), (size_t)stride * (size_t)h);
+    if (drawn) {
+        cairo_surface_mark_dirty(mask);
+        cairo_surface_set_device_scale(mask, scale, scale);
+        cairo_mask_surface(cr, mask, left, top);
+    }
+    cairo_surface_destroy(mask);
+    return drawn;
+}
+
 void zgtk_draw_cell(void *host, uint16_t x, uint16_t y, uint8_t columns,
                     const char *text, size_t length, uint32_t foreground,
                     uint32_t background, uint32_t underline, uint16_t flags) {
@@ -280,8 +308,10 @@ void zgtk_draw_cell(void *host, uint16_t x, uint16_t y, uint8_t columns,
     }
     if (length) {
         colour(cr, flash ? background : (flags & 256) && !(flags & 32) ? 0x141414 : foreground, flags & 16 ? 0.5 : 1);
-        cairo_move_to(cr, left, top + tab->text_offset);
-        pango_cairo_show_layout(cr, cell_layout(tab, text, length, flags));
+        if (!draw_pseudographics(tab, cr, text, length, left, top, columns * tab->cell_width)) {
+            cairo_move_to(cr, left, top + tab->text_offset);
+            pango_cairo_show_layout(cr, cell_layout(tab, text, length, flags));
+        }
     }
     colour(cr, underline, 1);
     if (flags & 4) cairo_rectangle(cr, left, top + tab->cell_height - 2, width, 1);

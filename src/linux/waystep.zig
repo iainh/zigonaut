@@ -1153,13 +1153,36 @@ fn drawCell(host: ?*anyopaque, x: u16, y: u16, columns: u8, text: [*]const u8, l
         var colour = rgb(if (flags & 256 != 0 and flags & 32 == 0) 0x141414 else foreground);
         if (flags & 16 != 0) colour = ui.Color.mix(rgb(behind), colour, 1, 2);
         // On the terminal font's baseline, whichever font has the glyph.
-        const f = app.fontFor(flags & 3, text[0..length]);
-        cv.text(f, .{ .x = r.x, .y = r.y + app.text_offset + app.fonts[flags & 3].y - f.y }, colour, text[0..length]);
+        if (!drawPseudographics(cv, r, text[0..length], colour)) {
+            const f = app.fontFor(flags & 3, text[0..length]);
+            cv.text(f, .{ .x = r.x, .y = r.y + app.text_offset + app.fonts[flags & 3].y - f.y }, colour, text[0..length]);
+        }
     }
     const line = rgb(underline);
     if (flags & 4 != 0) cv.fill(.{ .x = r.x, .y = r.y + r.h - 2, .w = r.w, .h = 1 }, line);
     if (flags & 8 != 0) cv.fill(.{ .x = r.x, .y = r.y + @divTrunc(r.h, 2), .w = r.w, .h = 1 }, line);
     if (flags & 64 != 0) cv.fill(.{ .x = r.x, .y = r.y, .w = r.w, .h = 1 }, line);
+}
+
+/// Box Drawing and Block Elements fill cell `r` exactly in `colour`,
+/// instead of the font's glyphs, which leave seams between rows. False for
+/// any other text.
+fn drawPseudographics(cv: ui.Canvas, r: Rect, text: []const u8, colour: ui.Color) bool {
+    // U+2500 to U+259F are E2 94..96 xx in UTF-8; anything else is text.
+    if (text.len != 3 or text[0] != 0xe2 or text[1] < 0x94 or text[1] > 0x96) return false;
+    if (r.w <= 0 or r.h <= 0 or r.w > 4096 or r.h > 4096) return false;
+    const w: usize = @intCast(r.w);
+    const h: usize = @intCast(r.h);
+    const mask = gpa.alloc(u8, w * h) catch return false;
+    defer gpa.free(mask);
+    if (!core.zgtk_pseudographics(text.ptr, text.len, @intCast(w), @intCast(h), w, mask.ptr, mask.len)) return false;
+    for (0..h) |y| for (0..w) |x| {
+        const a = mask[y * w + x];
+        if (a == 0) continue;
+        const p: ui.Point = .{ .x = r.x + @as(i32, @intCast(x)), .y = r.y + @as(i32, @intCast(y)) };
+        if (cv.sets(p)) cv.put(p, if (a == 255) colour else ui.Color.mix(cv.get(p), colour, a, 255));
+    };
+    return true;
 }
 
 /// style: 0 bar, 1 block, 2 underline, 3 hollow; hollow whenever the

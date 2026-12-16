@@ -19,6 +19,9 @@ All notable changes to Zigonaut will be documented in this file.
 
 - Drew Kitty images sent as raw RGB (`f=24`), such as the inline images Amp
   shows, which every frontend left blank.
+- Drew Box Drawing and Block Elements on Linux as exact cell fractions instead
+  of font glyphs, which left seams between rows and stepped scrollbars such as
+  Amp's.
 
 ## [0.13.0] - 2026-11-22
 

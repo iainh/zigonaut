@@ -33,6 +33,11 @@ void zgtk_feed(TerminalCore *core, const char *bytes, size_t length);
 int32_t zgtk_synchronized_delay(TerminalCore *core);
 bool zgtk_resize(TerminalCore *core, uint16_t columns, uint16_t rows,
                   uint32_t cell_width, uint32_t cell_height);
+/* When text is one Box Drawing or Block Elements character, writes its
+ * coverage (width x height A8 pixels, stride bytes apart) to out, so it
+ * fills the cell exactly instead of drawing the font's glyph. */
+bool zgtk_pseudographics(const char *text, size_t length, uint16_t width, uint16_t height,
+                         size_t stride, uint8_t *out, size_t out_length);
 bool zgtk_render(TerminalCore *core);
 bool zgtk_render_retained(TerminalCore *core, bool force);
 bool zgtk_key(TerminalCore *core, const char *name, uint16_t modifiers,

@@ -558,6 +558,18 @@ pub export fn zgtk_resize(core: *Core, columns: u16, rows: u16, cell_width: u32,
     return true;
 }
 
+/// When `text` is one Box Drawing or Block Elements character, writes its
+/// coverage, `width` x `height` A8 pixels `stride` bytes apart, to `out`, so
+/// it fills the cell exactly instead of drawing the font's glyph.
+pub export fn zgtk_pseudographics(text: [*]const u8, length: usize, width: u16, height: u16, stride: usize, out: [*]u8, out_length: usize) bool {
+    const bytes = text[0..length];
+    if (length == 0 or (std.unicode.utf8ByteSequenceLength(bytes[0]) catch return false) != length) return false;
+    const codepoint = std.unicode.utf8Decode(bytes) catch return false;
+    if (!shared.pseudographics.covers(codepoint)) return false;
+    _ = shared.pseudographics.render(codepoint, .{ .width = width, .height = height }, stride, out[0..out_length]) catch return false;
+    return true;
+}
+
 pub export fn zgtk_render(core: *Core) bool {
     core.snapshot.capture(allocator, &core.terminal) catch return false;
     core.clear_scene = true;

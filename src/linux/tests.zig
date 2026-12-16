@@ -120,6 +120,17 @@ fn feed(core: *c.TerminalCore, bytes: []const u8) !void {
     c.zgtk_feed(core, bytes.ptr, bytes.len);
 }
 
+test "Linux block elements fill exact cell fractions and leave other text to the font" {
+    var mask: [4 * 8]u8 = undefined;
+    // U+2583 LOWER THREE EIGHTHS BLOCK: the bottom 3 of 8 rows, full width.
+    try std.testing.expect(c.zgtk_pseudographics("\xe2\x96\x83", 3, 4, 8, 4, &mask, mask.len));
+    for (0..8) |y| try std.testing.expectEqualSlices(u8, &@as([4]u8, @splat(if (y >= 5) 255 else 0)), mask[y * 4 ..][0..4]);
+    try std.testing.expect(!c.zgtk_pseudographics("a", 1, 4, 8, 4, &mask, mask.len));
+    try std.testing.expect(!c.zgtk_pseudographics("\xe2\x96\x83a", 4, 4, 8, 4, &mask, mask.len));
+    // U+25A0 BLACK SQUARE shares the UTF-8 lead bytes but is a font glyph.
+    try std.testing.expect(!c.zgtk_pseudographics("\xe2\x96\xa0", 3, 4, 8, 4, &mask, mask.len));
+}
+
 test "Linux mouse ABI consumes tracking modes and uses padded current pixel geometry" {
     var state = Capture{};
     defer state.deinit();
