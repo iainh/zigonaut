@@ -396,8 +396,8 @@ PTY I/O is nonblocking and event-driven on the GTK main loop. Shells start via
 #### Under WayStep
 
 Built with `-Dwaystep`, Zigonaut has a second Linux frontend drawn with
-[WayStep](https://github.com/iainh/waystep)'s toolkit, in the look of
-WayStep's own programs. It starts instead of GTK when the Wayland display is
+[wstk](https://github.com/iainh/wstk), the WayStep Toolkit, in the look of
+[WayStep](https://github.com/iainh/waystep)'s own programs. It starts instead of GTK when the Wayland display is
 WayStep's, which WayStep's `$WAYSTEP_SOCKET` names; `ZIGONAUT_UI=gtk` or
 `ZIGONAUT_UI=waystep` chooses either frontend instead. GTK also starts when
 the WayStep frontend cannot connect or open its font.
@@ -406,11 +406,11 @@ the WayStep frontend cannot connect or open its font.
 zig build -Dwaystep
 ```
 
-The build fetches WayStep's source at the commit `build.zig.zon` pins, and
-running WayStep's build needs wlroots 0.20 as well as `wayland-protocols`,
-`wayland-scanner`, libwayland-client, xkbcommon, FreeType, fontconfig, libpng,
-libjpeg, libtiff, libwebp and librsvg development files.
-`zig build -Dwaystep --fork=../waystep` builds against a local checkout.
+The build fetches wstk's source at the commit `build.zig.zon` pins, and
+needs `wayland-protocols`, `wayland-scanner`, libwayland-client, xkbcommon,
+FreeType, fontconfig, libpng, libjpeg, libtiff, libwebp and librsvg
+development files. `zig build -Dwaystep --fork=../wstk` builds against a
+local checkout.
 
 The WayStep frontend reads the same settings file and draws the same terminal
 engine: a row of tabs over the terminal shown, with the default profile's
@@ -424,7 +424,7 @@ each profile, Close Tab, the open tabs and **Preferences…**, which `Ctrl+,`
 also opens. Preferences has Appearance, Terminal and Profiles pages, saves
 each valid change to the same `settings.ini` as GTK, and updates open
 terminals at once; an invalid edit says why and leaves the saved settings
-alone. WayStep's toolkit has no dark appearance, so the **System** colour
+alone. wstk has no dark appearance, so the **System** colour
 scheme uses the light terminal theme. Splits, search, link hints and opening
 links, palette overrides, Kitty images, input methods, desktop notifications,
 progress and background opacity are GTK-only for now.

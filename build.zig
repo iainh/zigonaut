@@ -466,9 +466,9 @@ fn buildLinux(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     });
     addLinuxThemes(b, module);
     module.linkSystemLibrary("libpng", .{ .use_pkg_config = .force });
-    // The frontend drawn with WayStep's toolkit, which gtk.c hands over to
-    // under WayStep. WayStep's build needs wlroots 0.20, so it is opt-in.
-    const waystep = b.option(bool, "waystep", "Include the frontend used under WayStep (needs wlroots 0.20)") orelse false;
+    // The frontend drawn with wstk, the WayStep Toolkit, which gtk.c hands
+    // over to under WayStep. It fetches wstk, so it is opt-in.
+    const waystep = b.option(bool, "waystep", "Include the frontend used under WayStep, drawn with wstk") orelse false;
     const linux_options = b.addOptions();
     linux_options.addOption(bool, "waystep", waystep);
     module.addOptions("linux_options", linux_options);
@@ -612,12 +612,12 @@ fn configureWindowsHeaders(module: *std.Build.Module) void {
     headers.addIncludePath(module.owner.path("src/windows"));
 }
 
-/// WayStep's toolkit and the Wayland client protocols it needs, for
-/// src/linux/waystep.zig, as WayStep's own programs build them.
+/// wstk, the WayStep Toolkit, and the Wayland client protocols it needs,
+/// for src/linux/waystep.zig, as WayStep's own programs build them.
 fn addWaystepFrontend(b: *std.Build, module: *std.Build.Module) void {
     const target = module.resolved_target.?;
     const optimize = module.optimize.?;
-    const waystep = b.lazyDependency("waystep", .{ .target = target, .optimize = optimize }) orelse return;
+    const wstk = b.lazyDependency("wstk", .{ .target = target, .optimize = optimize }) orelse return;
     const libs = [_][]const u8{
         "wayland-client", "xkbcommon", "freetype2",   "fontconfig", "libpng", "libjpeg",
         // The toolkit's image decoders (render/raster/codec.c).
@@ -651,23 +651,18 @@ fn addWaystepFrontend(b: *std.Build, module: *std.Build.Module) void {
         .optimize = optimize,
     });
     translate.addIncludePath(headers.getDirectory());
-    translate.addIncludePath(waystep.path("src"));
+    translate.addIncludePath(wstk.path("src"));
     for (libs) |lib| translate.linkSystemLibrary(lib, .{});
     const c = translate.createModule();
-    const options = b.addOptions();
-    options.addOption(bool, "leak_check", false);
     const toolkit = b.createModule(.{
-        .root_source_file = waystep.path("src/toolkit.zig"),
+        .root_source_file = wstk.path("src/wstk.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
-        .imports = &.{
-            .{ .name = "c", .module = c },
-            .{ .name = "build_options", .module = options.createModule() },
-        },
+        .imports = &.{.{ .name = "c", .module = c }},
     });
     for (libs) |lib| toolkit.linkSystemLibrary(lib, .{});
-    toolkit.addCSourceFile(.{ .file = waystep.path("src/render/raster/codec.c") });
+    toolkit.addCSourceFile(.{ .file = wstk.path("src/render/raster/codec.c") });
     module.addImport("toolkit", toolkit);
     module.addImport("waystep-c", c);
     module.addCMacro("ZIGONAUT_WAYSTEP", "1");

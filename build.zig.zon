@@ -12,11 +12,11 @@
             .url = "https://deps.files.ghostty.org/translate_c-02ff0c523fb92a38939b04d0145c4a9602a74d56.tar.gz",
             .hash = "translate_c-2.0.0-Q_BUWltOBwBYABF84EUL208pIFeUIwbBs29FmVBaafN5",
         },
-        // WayStep's toolkit (src/toolkit.zig), for the Linux frontend used
-        // under WayStep. Only -Dwaystep builds fetch it.
-        .waystep = .{
-            .url = "git+https://github.com/iainh/waystep#03a39aae7847bca458748f921067cfa0b4357213",
-            .hash = "waystep-0.1.0-QgoUjxbgYAACXeUjAvsLKJu7UAxqmQkZTVdy2xzpoKaP",
+        // wstk, the WayStep Toolkit, for the Linux frontend used under
+        // WayStep. Only -Dwaystep builds fetch it.
+        .wstk = .{
+            .url = "git+https://github.com/iainh/wstk#5ea519ee18e243aa07ce47fa666e4b8b1ecc278c",
+            .hash = "wstk-0.1.0--GnrrbjjEwByP0ZMTFmXRww0PRcmjN0qmvX7-ADFu9Ap",
             .lazy = true,
         },
     },

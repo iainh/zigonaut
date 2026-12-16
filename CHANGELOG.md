@@ -6,8 +6,8 @@ All notable changes to Zigonaut will be documented in this file.
 
 ### Added
 
-- A Linux frontend drawn with WayStep's toolkit, used instead of GTK when
-  running under WayStep in builds with `-Dwaystep`. It has tabs, selection,
+- A Linux frontend drawn with wstk, the WayStep Toolkit, used instead of
+  GTK when running under WayStep in builds with `-Dwaystep`. It has tabs, selection,
   clipboard, mouse reporting, font zoom, a context menu and a Preferences
   window; `ZIGONAUT_UI=gtk` keeps GTK.
 
