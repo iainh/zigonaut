@@ -15,8 +15,8 @@
         // WayStep's toolkit (src/toolkit.zig), for the Linux frontend used
         // under WayStep. Only -Dwaystep builds fetch it.
         .waystep = .{
-            .url = "git+https://github.com/iainh/waystep#1e90da1f3ccee9af09cb3da083cb6fc707ca9d33",
-            .hash = "waystep-0.1.0-QgoUj6aaYAC4ZlhtQ_b2er_EF5vDQLTIySFWPaLpYqDJ",
+            .url = "git+https://github.com/iainh/waystep#03a39aae7847bca458748f921067cfa0b4357213",
+            .hash = "waystep-0.1.0-QgoUjxbgYAACXeUjAvsLKJu7UAxqmQkZTVdy2xzpoKaP",
             .lazy = true,
         },
     },

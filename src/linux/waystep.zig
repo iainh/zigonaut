@@ -29,8 +29,9 @@ const prefs = @import("waystep_prefs.zig");
 const gpa = std.heap.c_allocator;
 const Rect = ui.Rect;
 const Id = ui.Id;
-/// The widest a tab grows.
-const tab_max_w = 220;
+/// The tabs over the window, as WayStep's other programs draw them: the
+/// terminal sits in a well in the chosen tab's page.
+const page_tabs: ui.tabs.Options = .{ .inset = 3, .well = true, .new_button = true };
 /// Bits of zgtk_key's and zgtk_mouse's modifiers.
 const shift_bit = 1;
 const ctrl_bit = 2;
@@ -328,6 +329,7 @@ const App = struct {
     text_offset: i32 = 0,
     tabs: std.ArrayList(*Pane) = .empty,
     current: usize = 0,
+    tab_state: ui.tabs.State = .{},
     /// Fires when a held synchronized-output frame must be shown.
     synchronized_timer: i32 = -1,
     /// While a frame is drawn: its canvas, clipped to the terminal, and
@@ -387,8 +389,10 @@ const App = struct {
         // Children get the terminal's type; this process never reads it.
         _ = c.setenv("TERM", "xterm-256color", 1);
         _ = c.setenv("COLORTERM", "truecolor", 1);
-        const width = settings.columns * app.cell_w + 2 * settings.padding_x;
-        const height = app.stripHeight() + settings.rows * app.cell_h + 2 * settings.padding_y;
+        // The tabs and the page's frame around the terminal.
+        const probe = ui.tabs.content(&app.ui, .{ .w = 1000, .h = 1000 }, page_tabs);
+        const width = 1000 - probe.w + settings.columns * app.cell_w + 2 * settings.padding_x;
+        const height = 1000 - probe.h + settings.rows * app.cell_h + 2 * settings.padding_y;
         app.win = try app.disp.window(.{
             .ctx = app,
             .paint = paint,
@@ -693,28 +697,16 @@ const App = struct {
 
     // ---- laying out ----
 
-    fn tabHeight(app: *const App) i32 {
-        return app.ui.theme.metrics.button_height + 2;
-    }
-
-    /// The row of tabs along the top: the terminal starts below it.
-    fn stripHeight(app: *const App) i32 {
-        return 3 + app.tabHeight();
-    }
-
+    /// Where the terminal is: in the well in the tabs' page.
     fn terminalRect(app: *const App) Rect {
-        const strip = app.stripHeight();
-        return .{ .x = 0, .y = strip, .w = app.win.width, .h = @max(0, app.win.height - strip) };
+        const r = ui.tabs.content(&app.ui, .{ .w = app.win.width, .h = app.win.height }, page_tabs);
+        return .{ .x = r.x, .y = r.y, .w = @max(0, r.w), .h = @max(0, r.h) };
     }
 
     /// Lays out and handles the tabs, and draws the terminal shown.
     fn pass(app: *App) void {
         const u = &app.ui;
-        const pal = &u.theme.palette;
-        const strip = app.stripHeight();
-        u.fill(.{ .x = 0, .y = 0, .w = app.win.width, .h = strip }, pal.shade);
-        u.fill(.{ .x = 0, .y = strip - 1, .w = app.win.width, .h = 1 }, pal.outline);
-        app.tabBar(strip);
+        app.tabBar();
         app.menuChosen();
         const pane = app.shown() orelse return;
         const area = app.terminalRect();
@@ -729,68 +721,14 @@ const App = struct {
         if (!core.zgtk_render(pane.core)) std.log.warn("could not draw the terminal", .{});
     }
 
-    /// The tabs, `strip` high, as WayStep's browser draws them: the one
-    /// shown opens into the terminal below, and each has a close button.
-    fn tabBar(app: *App, strip: i32) void {
+    /// The tabs across the window, and the new tab button.
+    fn tabBar(app: *App) void {
         const u = &app.ui;
-        const pal = &u.theme.palette;
-        const f = u.theme.fonts.normal;
-        const th = app.tabHeight();
-        const n: i32 = @intCast(app.tabs.items.len);
-        const plus_w = th + 4;
-        const tw = std.math.clamp(@divTrunc(app.win.width - 8 - plus_w, @max(n, 1)), 24, tab_max_w);
-        var action: union(enum) { none, select: usize, close: usize, new } = .none;
-        var x: i32 = 4;
-        for (app.tabs.items, 0..) |pane, i| {
-            const chosen = i == app.current;
-            const r: Rect = .{ .x = x, .y = if (chosen) 3 else 5, .w = tw, .h = if (chosen) strip - 3 else strip - 6 };
-            const closable = tw >= 60;
-            const close_r: Rect = .{ .x = r.x + r.w - 20, .y = r.y + @divTrunc(r.h - 16, 2), .w = 16, .h = 16 };
-            // A middle click closes a tab, as in browsers.
-            if (u.event == .press and u.event.press.button == c.BTN_MIDDLE and r.contains(u.pointer)) {
-                u.event = .none;
-                action = .{ .close = i };
-            }
-            if (closable and u.pressIn(Id.of("tab-close", i), close_r) != null) {
-                action = .{ .close = i };
-            } else if (u.pressIn(Id.of("tab", i), r) != null) {
-                if (!chosen) action = .{ .select = i };
-            }
-            _ = u.released(Id.of("tab-close", i));
-            _ = u.released(Id.of("tab", i));
-            if (u.painting()) {
-                const cv = u.canvas();
-                if (chosen) {
-                    cv.fill(.{ .x = r.x, .y = r.y, .w = r.w, .h = r.h }, pal.gray);
-                    cv.fill(.{ .x = r.x, .y = r.y, .w = r.w, .h = 1 }, pal.outline);
-                    cv.fill(.{ .x = r.x, .y = r.y, .w = 1, .h = r.h }, pal.outline);
-                    cv.fill(.{ .x = r.x + r.w - 1, .y = r.y, .w = 1, .h = r.h }, pal.outline);
-                    cv.fill(.{ .x = r.x + 1, .y = r.y + 1, .w = r.w - 2, .h = 1 }, pal.white);
-                } else ui.look.face(cv, pal, r, .normal, .vertical);
-                var buffer: [256]u8 = undefined;
-                const label = ui.fit(f, pane.name(), r.w - 12 - if (closable) @as(i32, 20) else 0, &buffer);
-                u.text(f, r.x + 6, r.y + @divTrunc(r.h - @as(i32, @intCast(f.height)), 2), pal.black, label);
-                if (closable) {
-                    const cx: f32 = @floatFromInt(close_r.x + 4);
-                    const cy: f32 = @floatFromInt(close_r.y + 4);
-                    const col = if (close_r.contains(u.pointer)) pal.black else pal.dark_gray;
-                    cv.line(cx, cy, cx + 8, cy + 8, 1.5, .round, col);
-                    cv.line(cx + 8, cy, cx, cy + 8, 1.5, .round, col);
-                }
-            }
-            x += tw - 1;
-        }
-        // The new tab button keeps to the right edge. Its plus is drawn
-        // rather than typed, so it sits in the middle whatever the font.
-        const plus_r: Rect = .{ .x = app.win.width - plus_w, .y = 4, .w = plus_w - 4, .h = th - 2 };
-        if (u.button(Id.of("new-tab", 0), plus_r, "", .{})) action = .new;
-        if (u.painting()) {
-            // Two crisp bars, ten pixels long and two thick.
-            const cv = u.canvas();
-            cv.fill(.{ .x = plus_r.x + @divTrunc(plus_r.w - 10, 2), .y = plus_r.y + @divTrunc(plus_r.h - 2, 2), .w = 10, .h = 2 }, pal.black);
-            cv.fill(.{ .x = plus_r.x + @divTrunc(plus_r.w - 2, 2), .y = plus_r.y + @divTrunc(plus_r.h - 10, 2), .w = 2, .h = 10 }, pal.black);
-        }
-        switch (action) {
+        // Out of memory, this pass goes without the tabs and the page's
+        // frame; the next one draws them.
+        const titles = u.arena.allocator().alloc([]const u8, app.tabs.items.len) catch return;
+        for (titles, app.tabs.items) |*t, pane| t.* = pane.name();
+        switch (ui.tabs.tabs(u, .of("tabs", 0), .{ .w = app.win.width, .h = app.win.height }, titles, app.current, &app.tab_state, page_tabs)) {
             .none => {},
             .select => |i| app.select(i),
             .close => |i| app.closeTab(i),
