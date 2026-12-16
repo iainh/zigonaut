@@ -1,5 +1,8 @@
 #pragma once
-#include <adwaita.h>
+#include <glib.h>
+
+/* GTK-free, so the WayStep frontend (waystep.zig) can share it. */
+typedef struct _GtkWindow GtkWindow;
 
 #define ZGTK_MAX_PROFILES 32
 /* Colour overrides: foreground, background, cursor, then ANSI 0-15. */
@@ -26,5 +29,8 @@ void settings_defaults(Settings *settings);
 gboolean settings_load(Settings *settings, GError **error);
 gboolean settings_save(const Settings *settings, GError **error);
 char *settings_path(void);
+/* The NULL-terminated names of a choice field's values in their persisted
+ * order, such as "lightTheme"'s themes; NULL for other keys. */
+const char *const *settings_choices(const char *key);
 void settings_present(GtkWindow *parent, Settings *settings,
                       void (*applied)(gpointer), gpointer data);

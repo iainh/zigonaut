@@ -8,6 +8,11 @@ const bundled_themes = @import("themes.zig").names;
 
 pub extern fn main(c_int, [*][*:0]u8) c_int;
 
+comptime {
+    // gtk.c's main hands over to it when running under WayStep.
+    if (@import("linux_options").waystep) _ = @import("waystep.zig");
+}
+
 const PaneLayout = struct {
     tree: shared.pane_tree.Tree,
     next_id: u64 = 2,
@@ -120,7 +125,26 @@ extern fn zgtk_draw_background(?*anyopaque, u16, u16, u16, u32, bool) void;
 extern fn zgtk_draw_cell(?*anyopaque, u16, u16, u8, [*]const u8, usize, u32, u32, u32, u16) void;
 extern fn zgtk_draw_cursor(?*anyopaque, u16, u16, u8, u8, u32) void;
 
-const Core = struct {
+/// The frontend each terminal reports to and draws through: gtk.c's
+/// functions, unless the WayStep frontend (waystep.zig) takes over at
+/// startup, before any terminal exists.
+pub const Frontend = struct {
+    write: *const fn (?*anyopaque, [*]const u8, usize) callconv(.c) void = zgtk_write,
+    title: *const fn (?*anyopaque, [*]const u8, usize) callconv(.c) void = zgtk_title,
+    clipboard: *const fn (?*anyopaque, [*]const u8, usize) callconv(.c) void = zgtk_clipboard,
+    bell: *const fn (?*anyopaque) callconv(.c) void = zgtk_bell,
+    notify: *const fn (?*anyopaque, [*]const u8, usize, [*]const u8, usize) callconv(.c) void = zgtk_notify,
+    progress: *const fn (?*anyopaque, bool, u8, u8) callconv(.c) void = zgtk_progress,
+    begin_frame: *const fn (?*anyopaque, u32, f32, bool) callconv(.c) void = zgtk_begin_frame,
+    shift_scene: *const fn (?*anyopaque, i32, u16, u32) callconv(.c) bool = zgtk_shift_scene,
+    draw_background: *const fn (?*anyopaque, u16, u16, u16, u32, bool) callconv(.c) void = zgtk_draw_background,
+    draw_cell: *const fn (?*anyopaque, u16, u16, u8, [*]const u8, usize, u32, u32, u32, u16) callconv(.c) void = zgtk_draw_cell,
+    draw_cursor: *const fn (?*anyopaque, u16, u16, u8, u8, u32) callconv(.c) void = zgtk_draw_cursor,
+    draw_image: *const fn (?*anyopaque, *const native.TerminalImage) callconv(.c) void = native.zgtk_draw_image,
+};
+pub var frontend: Frontend = .{};
+
+pub const Core = struct {
     terminal: Terminal,
     snapshot: Terminal.RenderSnapshot = .{},
     host: ?*anyopaque,
@@ -155,7 +179,7 @@ const Core = struct {
             error.TooLarge => .denied,
             error.InvalidData => .invalid_data,
         };
-        zgtk_clipboard(self.host, bytes.ptr, bytes.len);
+        frontend.clipboard(self.host, bytes.ptr, bytes.len);
         return .success;
     }
 
@@ -182,17 +206,17 @@ const Core = struct {
 
     fn write(context: ?*anyopaque, bytes: []const u8) void {
         const self: *Core = @ptrCast(@alignCast(context.?));
-        zgtk_write(self.host, bytes.ptr, bytes.len);
+        frontend.write(self.host, bytes.ptr, bytes.len);
     }
 
     fn title(context: ?*anyopaque, bytes: []const u8) void {
         const self: *Core = @ptrCast(@alignCast(context.?));
-        zgtk_title(self.host, bytes.ptr, bytes.len);
+        frontend.title(self.host, bytes.ptr, bytes.len);
     }
 
     fn bell(context: ?*anyopaque) void {
         const self: *Core = @ptrCast(@alignCast(context.?));
-        zgtk_bell(self.host);
+        frontend.bell(self.host);
     }
 
     /// OSC 9/777 and command completion. The same size bound as macOS keeps a
@@ -200,7 +224,7 @@ const Core = struct {
     fn notify(context: ?*anyopaque, heading: []const u8, body: []const u8) void {
         const self: *Core = @ptrCast(@alignCast(context.?));
         if (heading.len + body.len > notification_max_bytes) return;
-        zgtk_notify(self.host, heading.ptr, heading.len, body.ptr, body.len);
+        frontend.notify(self.host, heading.ptr, heading.len, body.ptr, body.len);
     }
 
     /// OSC 9;4. Error and paused reports without a value keep the last one,
@@ -208,10 +232,10 @@ const Core = struct {
     fn progress(context: ?*anyopaque, update: Terminal.ProgressUpdate) void {
         const self: *Core = @ptrCast(@alignCast(context.?));
         switch (update) {
-            .remove => zgtk_progress(self.host, false, 0, 0),
+            .remove => frontend.progress(self.host, false, 0, 0),
             .report => |report| {
                 self.progress_value = report.value orelse if (report.state == .normal) 0 else self.progress_value;
-                zgtk_progress(self.host, true, @backingInt(report.state), self.progress_value);
+                frontend.progress(self.host, true, @backingInt(report.state), self.progress_value);
             },
         }
     }
@@ -219,7 +243,7 @@ const Core = struct {
     pub fn beginFrame(self: *Core, frame: Terminal.Frame) void {
         self.viewport_offset = if (self.terminal.scrollbar()) |state| state.offset else |_| 0;
         self.search_cursor = shared.search.RowCursor.init(self.search.matches.items, self.viewport_offset);
-        zgtk_begin_frame(self.host, colour(frame.background), frame.scroll_offset, self.clear_scene);
+        frontend.begin_frame(self.host, colour(frame.background), frame.scroll_offset, self.clear_scene);
     }
 
     pub fn rowMetadata(self: *Core, _: u16, metadata: Terminal.RowMetadata) void {
@@ -245,11 +269,11 @@ const Core = struct {
             };
             if (pending) |*span| {
                 if (shared.background_span.zigonaut_background_span_extend(span, &next) != 0) continue;
-                zgtk_draw_background(self.host, @intFromFloat(span.left), y, @intFromFloat(span.right - span.left), span.colour, self.row_extends);
+                frontend.draw_background(self.host, @intFromFloat(span.left), y, @intFromFloat(span.right - span.left), span.colour, self.row_extends);
             }
             pending = next;
         }
-        if (pending) |span| zgtk_draw_background(self.host, @intFromFloat(span.left), y, @intFromFloat(span.right - span.left), span.colour, self.row_extends);
+        if (pending) |span| frontend.draw_background(self.host, @intFromFloat(span.left), y, @intFromFloat(span.right - span.left), span.colour, self.row_extends);
     }
     pub fn endRow(_: *Core, _: u16) void {}
 
@@ -273,7 +297,7 @@ const Core = struct {
             (@as(u16, @intFromBool(cell.selected)) << 5) |
             (@as(u16, @intFromBool(cell.overline)) << 6) |
             (@as(u16, highlight) << 7);
-        zgtk_draw_cell(self.host, cell.x, cell.y, if (cell.occupancy == .wide) 2 else 1, &buffer, length, colour(cell.foreground), colour(cell.background), colour(cell.underline_color), flags);
+        frontend.draw_cell(self.host, cell.x, cell.y, if (cell.occupancy == .wide) 2 else 1, &buffer, length, colour(cell.foreground), colour(cell.background), colour(cell.underline_color), flags);
     }
 
     pub fn drawImage(self: *Core, image: Terminal.Image) void {
@@ -295,11 +319,11 @@ const Core = struct {
             .x_offset = image.x_offset,
             .y_offset = image.y_offset,
         };
-        native.zgtk_draw_image(self.host, &borrowed);
+        frontend.draw_image(self.host, &borrowed);
     }
 
     pub fn endFrame(self: *Core, frame: Terminal.Frame) void {
-        if (frame.cursor_visible) zgtk_draw_cursor(self.host, frame.cursor_x, frame.cursor_y, frame.cursor_columns, @backingInt(frame.cursor_style), colour(frame.cursor));
+        if (frame.cursor_visible) frontend.draw_cursor(self.host, frame.cursor_x, frame.cursor_y, frame.cursor_columns, @backingInt(frame.cursor_style), colour(frame.cursor));
     }
 };
 
@@ -307,7 +331,7 @@ fn colour(value: shared.theme.Color) u32 {
     return @as(u32, value.red) << 16 | @as(u32, value.green) << 8 | value.blue;
 }
 
-export fn zgtk_create(host: ?*anyopaque) ?*Core {
+pub export fn zgtk_create(host: ?*anyopaque) ?*Core {
     if (!native.zgtk_install_png_decoder()) return null;
     const core = allocator.create(Core) catch return null;
     core.* = .{ .terminal = Terminal.init(80, 24, shared.theme.rasmus) catch {
@@ -378,7 +402,7 @@ export fn zgtk_working_directory(core: *Core, output: [*]u8, capacity: usize) bo
 
 /// The shell exited: transient work and any held frame end, and so does any
 /// command in flight.
-export fn zgtk_program_ended(core: *Core) void {
+pub export fn zgtk_program_ended(core: *Core) void {
     endSynchronizedOutput(core);
     core.terminal.program_status.endProgram();
     core.terminal.resetCommandLifecycle();
@@ -453,7 +477,7 @@ export fn zgtk_theme_colours(index: u8, output: *[19]u32) bool {
 
 /// overrides holds 19 colours in zgtk_theme_colours order, each 0xRRGGBB or
 /// negative to keep the theme's colour; null keeps the whole theme.
-export fn zgtk_configure(core: *Core, theme: u8, overrides: ?*const [19]i32, tint: i32, scrollback: u32, intense: u8, clipboard: bool, limit: u32) bool {
+pub export fn zgtk_configure(core: *Core, theme: u8, overrides: ?*const [19]i32, tint: i32, scrollback: u32, intense: u8, clipboard: bool, limit: u32) bool {
     zgtk_clear_hover(core);
     core.visual_dirty = true;
     var palette = bundledTheme(theme) orelse return false;
@@ -485,7 +509,7 @@ export fn zgtk_configure(core: *Core, theme: u8, overrides: ?*const [19]i32, tin
     return true;
 }
 
-export fn zgtk_destroy(core: *Core) void {
+pub export fn zgtk_destroy(core: *Core) void {
     zgtk_clear_hover(core);
     zgtk_hints_end(core);
     core.link_cache.deinit(allocator);
@@ -501,7 +525,7 @@ fn nowMs() u64 {
     return @intCast(@max(now.toMilliseconds(), 0));
 }
 
-export fn zgtk_feed(core: *Core, bytes: [*]const u8, length: usize) void {
+pub export fn zgtk_feed(core: *Core, bytes: [*]const u8, length: usize) void {
     zgtk_clear_hover(core);
     const hold_generation = core.terminal.render_hold_generation;
     core.terminal.feed(bytes[0..length]);
@@ -514,7 +538,7 @@ export fn zgtk_feed(core: *Core, bytes: [*]const u8, length: usize) void {
 /// Milliseconds until a held synchronized-output frame must be released, or
 /// -1 when none is held. At zero, ends mode 2026 so later output shows, like
 /// the Windows and macOS watchdogs; the host then redraws.
-export fn zgtk_synchronized_delay(core: *Core) i32 {
+pub export fn zgtk_synchronized_delay(core: *Core) i32 {
     const remaining = core.synchronized_output.remaining(nowMs()) orelse return -1;
     if (remaining != 0) return @intCast(@min(remaining, std.math.maxInt(i32)));
     endSynchronizedOutput(core);
@@ -527,14 +551,14 @@ fn endSynchronizedOutput(core: *Core) void {
     core.visual_dirty = true;
 }
 
-export fn zgtk_resize(core: *Core, columns: u16, rows: u16, cell_width: u32, cell_height: u32) bool {
+pub export fn zgtk_resize(core: *Core, columns: u16, rows: u16, cell_width: u32, cell_height: u32) bool {
     zgtk_clear_hover(core);
     core.terminal.resize(columns, rows, cell_width, cell_height) catch return false;
     if (core.search.enabled) core.invalidateSearch();
     return true;
 }
 
-export fn zgtk_render(core: *Core) bool {
+pub export fn zgtk_render(core: *Core) bool {
     core.snapshot.capture(allocator, &core.terminal) catch return false;
     core.clear_scene = true;
     core.snapshot.replay(core);
@@ -563,7 +587,7 @@ export fn zgtk_render_retained(core: *Core, force: bool) bool {
     {
         const raw = @as(i128, previous_offset) - @as(i128, offset);
         if (std.math.cast(i32, raw)) |delta| {
-            if (core.snapshot.canShift(delta) and zgtk_shift_scene(core.host, delta, core.terminal.columns, @intCast(core.snapshot.rows.items.len))) {
+            if (core.snapshot.canShift(delta) and frontend.shift_scene(core.host, delta, core.terminal.columns, @intCast(core.snapshot.rows.items.len))) {
                 core.snapshot.replayShifted(core, delta);
                 return true;
             }
@@ -610,13 +634,13 @@ fn keyFromName(name: []const u8) ?Terminal.Key {
     return null;
 }
 
-export fn zgtk_key(core: *Core, name: [*:0]const u8, modifiers: u16, consumed: u16, text: [*]const u8, length: usize, release: bool) bool {
+pub export fn zgtk_key(core: *Core, name: [*:0]const u8, modifiers: u16, consumed: u16, text: [*]const u8, length: usize, release: bool) bool {
     zgtk_clear_hover(core);
     const key = keyFromName(std.mem.span(name)) orelse {
         if (!release and length != 0) {
             _ = core.terminal.scrollToBottom() catch return false;
             core.terminal.setSelection(null) catch return false;
-            zgtk_write(core.host, text, length);
+            frontend.write(core.host, text, length);
         }
         return true;
     };
@@ -628,22 +652,22 @@ export fn zgtk_key(core: *Core, name: [*:0]const u8, modifiers: u16, consumed: u
         _ = core.terminal.scrollToBottom() catch return false;
         core.terminal.setSelection(null) catch return false;
     }
-    zgtk_write(core.host, bytes.ptr, bytes.len);
+    frontend.write(core.host, bytes.ptr, bytes.len);
     return true;
 }
 
-export fn zgtk_paste(core: *Core, text: [*]const u8, length: usize) bool {
+pub export fn zgtk_paste(core: *Core, text: [*]const u8, length: usize) bool {
     zgtk_clear_hover(core);
     const mutable = allocator.dupe(u8, text[0..length]) catch return false;
     defer allocator.free(mutable);
     const bytes = core.terminal.encodePasteAlloc(allocator, mutable) catch return false;
     defer allocator.free(bytes);
     _ = core.terminal.scrollToBottom() catch return false;
-    zgtk_write(core.host, bytes.ptr, bytes.len);
+    frontend.write(core.host, bytes.ptr, bytes.len);
     return true;
 }
 
-export fn zgtk_scroll(core: *Core, lines: c_int) void {
+pub export fn zgtk_scroll(core: *Core, lines: c_int) void {
     zgtk_clear_hover(core);
     core.terminal.scrollViewport(lines);
 }
@@ -654,11 +678,11 @@ export fn zgtk_scroll_fractional(core: *Core, rows: f64) bool {
     return core.terminal.scrollViewportFractional(rows) catch false;
 }
 
-export fn zgtk_mouse_tracking(core: *Core) bool {
+pub export fn zgtk_mouse_tracking(core: *Core) bool {
     return core.terminal.mouseTracking();
 }
 
-export fn zgtk_mouse(core: *Core, action: u8, button: u8, x: i32, y: i32, width: u32, height: u32, cell_width: u32, cell_height: u32, left: u32, top: u32, modifiers: u16, any_pressed: bool) bool {
+pub export fn zgtk_mouse(core: *Core, action: u8, button: u8, x: i32, y: i32, width: u32, height: u32, cell_width: u32, cell_height: u32, left: u32, top: u32, modifiers: u16, any_pressed: bool) bool {
     if (action > 2 or button > 7 or !core.terminal.mouseTracking()) return false;
     var buffer: [128]u8 = undefined;
     const bytes = core.terminal.encodeMouse(@fromBackingInt(@intCast(action)), @fromBackingInt(@intCast(button)), .{ .x = x, .y = y }, modifiers, .{
@@ -671,7 +695,7 @@ export fn zgtk_mouse(core: *Core, action: u8, button: u8, x: i32, y: i32, width:
         .padding_left = left,
         .padding_right = width -| left -| @as(u32, core.terminal.columns) * cell_width,
     }, any_pressed, &buffer) catch return true;
-    zgtk_write(core.host, bytes.ptr, bytes.len);
+    frontend.write(core.host, bytes.ptr, bytes.len);
     return true;
 }
 
@@ -692,12 +716,12 @@ export fn zgtk_link_at(core: *Core, x: u16, y: u16, length: *usize) ?[*]const u8
     return link.uri.ptr;
 }
 
-export fn zgtk_focus(core: *Core, focused: bool) void {
+pub export fn zgtk_focus(core: *Core, focused: bool) void {
     core.visual_dirty = true;
     core.terminal.setFocused(focused);
 }
 
-export fn zgtk_select(core: *Core, x: u16, y: u16, begin: bool, unit: u8, rectangle: bool) bool {
+pub export fn zgtk_select(core: *Core, x: u16, y: u16, begin: bool, unit: u8, rectangle: bool) bool {
     const selection_unit = std.enums.fromInt(Terminal.SelectionUnit, unit) orelse return false;
     const last_row = core.terminal.rows - @as(u16, @intFromBool(core.terminal.scroll_fraction == 0));
     const point: Terminal.Point = .{ .x = @min(x, core.terminal.columns - 1), .y = @min(y, last_row) };
@@ -783,16 +807,16 @@ export fn zgtk_has_selection(core: *Core) bool {
     return core.terminal.hasSelection();
 }
 
-export fn zgtk_select_clear(core: *Core) void {
+pub export fn zgtk_select_clear(core: *Core) void {
     core.terminal.endSelectionAnchor();
     core.terminal.setSelection(null) catch {};
 }
 
-export fn zgtk_copy(core: *Core) bool {
+pub export fn zgtk_copy(core: *Core) bool {
     if (!core.terminal.hasSelection()) return false;
     const text = core.terminal.selectedTextAlloc(allocator) catch return false;
     defer allocator.free(text);
-    zgtk_clipboard(core.host, text.ptr, text.len);
+    frontend.clipboard(core.host, text.ptr, text.len);
     return true;
 }
 
@@ -807,7 +831,7 @@ export fn zgtk_last_command_output(core: *Core, length: *usize) ?[*]u8 {
 export fn zgtk_copy_last_command(core: *Core) bool {
     const text = (core.terminal.lastCommandOutputAlloc(allocator) catch return false) orelse return false;
     defer allocator.free(text);
-    zgtk_clipboard(core.host, text.ptr, text.len);
+    frontend.clipboard(core.host, text.ptr, text.len);
     return true;
 }
 

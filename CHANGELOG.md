@@ -4,6 +4,13 @@ All notable changes to Zigonaut will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- A Linux frontend drawn with WayStep's toolkit, used instead of GTK when
+  running under WayStep in builds with `-Dwaystep`. It has tabs, selection,
+  clipboard, mouse reporting, font zoom, a context menu and a Preferences
+  window; `ZIGONAUT_UI=gtk` keeps GTK.
+
 ### Changed
 
 - Updated source builds to Zig 0.17.1.

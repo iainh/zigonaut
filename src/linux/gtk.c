@@ -1,6 +1,7 @@
 #include "core.h"
 #include "images.h"
 #include "settings.h"
+#include "waystep.h"
 #include <adwaita.h>
 #include <glib-unix.h>
 #include <errno.h>
@@ -2614,6 +2615,17 @@ int main(int argc, char **argv) {
         exec_shell(shell);
         return 127;
     }
+#ifdef ZIGONAUT_WAYSTEP
+    if (zws_wanted()) {
+        GError *load_error = NULL;
+        if (!settings_load(&settings, &load_error)) {
+            g_warning("Settings could not be loaded; using defaults: %s", load_error->message);
+            g_clear_error(&load_error);
+        }
+        int result = zws_run(&settings);
+        if (result >= 0) return result;
+    }
+#endif
     adw_init();
     AdwApplication *app = adw_application_new("com.spiralpoint.zigonaut", G_APPLICATION_NON_UNIQUE);
     GError *error = NULL;

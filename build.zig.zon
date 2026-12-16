@@ -12,6 +12,13 @@
             .url = "https://deps.files.ghostty.org/translate_c-02ff0c523fb92a38939b04d0145c4a9602a74d56.tar.gz",
             .hash = "translate_c-2.0.0-Q_BUWltOBwBYABF84EUL208pIFeUIwbBs29FmVBaafN5",
         },
+        // WayStep's toolkit (src/toolkit.zig), for the Linux frontend used
+        // under WayStep. Only -Dwaystep builds fetch it.
+        .waystep = .{
+            .url = "git+https://github.com/iainh/waystep#1e90da1f3ccee9af09cb3da083cb6fc707ca9d33",
+            .hash = "waystep-0.1.0-QgoUj6aaYAC4ZlhtQ_b2er_EF5vDQLTIySFWPaLpYqDJ",
+            .lazy = true,
+        },
     },
     .paths = .{
         "build.zig",

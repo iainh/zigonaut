@@ -1,5 +1,6 @@
 #include "settings.h"
 #include "core.h"
+#include <adwaita.h>
 #include <errno.h>
 #include <math.h>
 #include <stddef.h>
@@ -89,6 +90,12 @@ char *settings_path(void) {
 static gboolean invalid(GError **error, const char *message) {
     g_set_error_literal(error, G_KEY_FILE_ERROR, G_KEY_FILE_ERROR_INVALID_VALUE, message);
     return FALSE;
+}
+
+const char *const *settings_choices(const char *key) {
+    for (guint i = 0; i < G_N_ELEMENTS(fields); i++)
+        if (!strcmp(fields[i].key, key)) return fields[i].choices;
+    return NULL;
 }
 
 static gboolean validate(const Settings *s, GError **error) {

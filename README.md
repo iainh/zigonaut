@@ -393,6 +393,42 @@ split widgets, windows, input, clipboard, rendering and per-pane PTYs.
 PTY I/O is nonblocking and event-driven on the GTK main loop. Shells start via
 `posix_spawn` and a fresh child process, so no GTK code runs after `fork`.
 
+#### Under WayStep
+
+Built with `-Dwaystep`, Zigonaut has a second Linux frontend drawn with
+[WayStep](https://github.com/iainh/waystep)'s toolkit, in the look of
+WayStep's own programs. It starts instead of GTK when the Wayland display is
+WayStep's, which WayStep's `$WAYSTEP_SOCKET` names; `ZIGONAUT_UI=gtk` or
+`ZIGONAUT_UI=waystep` chooses either frontend instead. GTK also starts when
+the WayStep frontend cannot connect or open its font.
+
+```sh
+zig build -Dwaystep
+```
+
+The build fetches WayStep's source at the commit `build.zig.zon` pins, and
+running WayStep's build needs wlroots 0.20 as well as `wayland-protocols`,
+`wayland-scanner`, libwayland-client, xkbcommon, FreeType, fontconfig, libpng,
+libjpeg, libtiff, libwebp and librsvg development files.
+`zig build -Dwaystep --fork=../waystep` builds against a local checkout.
+
+The WayStep frontend reads the same settings file and draws the same terminal
+engine: a row of tabs over the terminal shown, with the default profile's
+shell in each, font fallback, text styles, true colour, wide characters,
+copy-on-select drag selection with the same multi-click units, mouse reporting,
+scrollback, clipboard copy and paste, and font zoom. `Ctrl+Shift+T` and
+`Ctrl+Shift+W` open and close tabs, `Ctrl+Page Up`/`Page Down` and
+`Ctrl+1`–`Ctrl+9` change them, and the copy, paste and zoom keys are GTK's.
+A right click (or the Menu key) opens a menu with Copy, Paste, new tabs for
+each profile, Close Tab, the open tabs and **Preferences…**, which `Ctrl+,`
+also opens. Preferences has Appearance, Terminal and Profiles pages, saves
+each valid change to the same `settings.ini` as GTK, and updates open
+terminals at once; an invalid edit says why and leaves the saved settings
+alone. WayStep's toolkit has no dark appearance, so the **System** colour
+scheme uses the light terminal theme. Splits, search, link hints and opening
+links, palette overrides, Kitty images, input methods, desktop notifications,
+progress and background opacity are GTK-only for now.
+
 ### Requirements
 
 - Windows 10 version 1809 or later, or Windows 11
