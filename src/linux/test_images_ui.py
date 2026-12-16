@@ -201,8 +201,10 @@ with tempfile.TemporaryDirectory(prefix="zigonaut-images-") as directory:
             destination = []
 
             def transferred_window():
-                result = subprocess.run(["xdotool", "search", "--all", "--onlyvisible", "--pid", str(app.pid),
-                                         "--name", "^Terminal$"], text=True, capture_output=True)
+                # Windows are titled by the tab's process, so match any other
+                # top-level window of the app; popovers carry no PID.
+                result = subprocess.run(["xdotool", "search", "--onlyvisible", "--pid", str(app.pid)],
+                                        text=True, capture_output=True)
                 destination[:] = [w for w in result.stdout.splitlines() if w != window]
                 return bool(destination)
 
