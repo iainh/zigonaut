@@ -2,7 +2,7 @@
 
 All notable changes to Zigonaut will be documented in this file.
 
-## [Unreleased]
+## [0.14.0] - 2026-12-17
 
 ### Added
 
@@ -10,13 +10,39 @@ All notable changes to Zigonaut will be documented in this file.
   GTK when running under WayStep in builds with `-Dwaystep`. It has tabs, selection,
   clipboard, mouse reporting, Kitty images, font zoom, a context menu and a
   Preferences window; `ZIGONAUT_UI=gtk` keeps GTK.
+- A terminal context menu on Linux with Copy, Paste, the window's tabs and the
+  main menu, opened by right-click, the Menu key or Shift+F10.
+- A **Use window manager title bar** setting on Linux for compositors that draw
+  their own window frames.
+- Windows-style selection on Linux: double, triple and quadruple clicks select
+  words, quoted text and lines, drags scroll history, and releasing a selection
+  copies it with a brief flash.
+- Pasting shell-quoted paths for files dropped on a Linux terminal.
+- Bell and desktop notifications, OSC 22 pointer shapes, program status on
+  tabs, progress on the launcher icon and activity marks on background tabs on
+  Linux.
+- Keyboard link hints (Ctrl+Shift+U), an output command for Ctrl+Shift+G, and a
+  confirmation before closing Linux terminals that are running a job.
+- Duplicate Tab on Linux; splits and duplicated tabs start in the pane's
+  reported directory.
+- Linux appearance settings matching Windows and macOS: every bundled theme,
+  75% line height, font weights, palette overrides, separate horizontal and
+  vertical padding, centred content, padding colour extension, per-pane
+  background tints and background opacity.
+- Rearranging Linux panes by dragging them within a tab.
+- Ctrl+Insert, Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+1 to Ctrl+9 shortcuts on Linux.
 
 ### Changed
 
 - Updated source builds to Zig 0.17.1.
+- Linux windows can be dragged from anywhere on the header.
+- Linux panes close when their shell exits successfully, and tabs are titled by
+  the foreground process unless the program sets a title.
 
 ### Fixed
 
+- Released synchronized-output frames that a program never ends on Linux,
+  which left the pane frozen.
 - Drew Kitty images sent as raw RGB (`f=24`), such as the inline images Amp
   shows, which every frontend left blank.
 - Drew Box Drawing and Block Elements on Linux as exact cell fractions instead
