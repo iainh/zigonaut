@@ -6,48 +6,40 @@ All notable changes to Zigonaut will be documented in this file.
 
 ### Added
 
-- A Linux frontend drawn with wstk, the WayStep Toolkit, used instead of
-  GTK when running under WayStep in builds with `-Dwaystep`. It has tabs, selection,
-  clipboard, mouse reporting, Kitty images, font zoom, a context menu and a
-  Preferences window; `ZIGONAUT_UI=gtk` keeps GTK.
-- A terminal context menu on Linux with Copy, Paste, the window's tabs and the
-  main menu, opened by right-click, the Menu key or Shift+F10.
-- A **Use window manager title bar** setting on Linux for compositors that draw
-  their own window frames.
-- Windows-style selection on Linux: double, triple and quadruple clicks select
-  words, quoted text and lines, drags scroll history, and releasing a selection
-  copies it with a brief flash.
-- Pasting shell-quoted paths for files dropped on a Linux terminal.
-- Bell and desktop notifications, OSC 22 pointer shapes, program status on
-  tabs, progress on the launcher icon and activity marks on background tabs on
-  Linux.
-- Keyboard link hints (Ctrl+Shift+U), an output command for Ctrl+Shift+G, and a
-  confirmation before closing Linux terminals that are running a job.
-- Duplicate Tab on Linux; splits and duplicated tabs start in the pane's
-  reported directory.
-- Linux appearance settings matching Windows and macOS: every bundled theme,
-  75% line height, font weights, palette overrides, separate horizontal and
-  vertical padding, centred content, padding colour extension, per-pane
-  background tints and background opacity.
-- Rearranging Linux panes by dragging them within a tab.
-- Ctrl+Insert, Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+1 to Ctrl+9 shortcuts on Linux.
+- A Linux frontend built on wstk, the WayStep Toolkit, used under WayStep in
+  `-Dwaystep` builds; set `ZIGONAUT_UI=gtk` to keep GTK.
+- Linux features from the Windows and macOS frontends:
+  - A terminal context menu (right-click, Menu or Shift+F10) with Copy, Paste
+    and the window's tabs.
+  - Word, quote and line selection by repeated clicks, copy on select, and
+    scrolling while dragging a selection.
+  - Keyboard link hints (Ctrl+Shift+U) and an output command for Ctrl+Shift+G.
+  - Bell and desktop notifications, OSC 22 pointer shapes, program status on
+    tabs, launcher progress, and marks on background tabs with new output.
+  - Duplicate Tab, and splits that start in the pane's reported directory.
+  - Pane rearranging by drag, and shell-quoted paths for dropped files.
+  - A prompt before closing a terminal that is running a job.
+  - Ctrl+Insert, Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+1 to Ctrl+9.
+  - Every bundled theme, 75% line height, font weights, palette overrides,
+    per-axis padding, centred content, padding colour extension, pane tints
+    and background opacity.
+- A **Use window manager title bar** setting on Linux.
 
 ### Changed
 
 - Updated source builds to Zig 0.17.1.
-- Linux windows can be dragged from anywhere on the header.
-- Linux panes close when their shell exits successfully, and tabs are titled by
-  the foreground process unless the program sets a title.
+- Linux windows drag from anywhere on the header.
+- Linux panes close when their shell exits successfully, and tabs take the
+  foreground process's name when the program sets no title.
 
 ### Fixed
 
-- Released synchronized-output frames that a program never ends on Linux,
-  which left the pane frozen.
-- Drew Kitty images sent as raw RGB (`f=24`), such as the inline images Amp
-  shows, which every frontend left blank.
-- Drew Box Drawing and Block Elements on Linux as exact cell fractions instead
-  of font glyphs, which left seams between rows and stepped scrollbars such as
-  Amp's.
+- Drew raw RGB Kitty images (`f=24`), such as Amp's inline images, which every
+  frontend left blank.
+- Drew Linux box and block characters as exact cell fractions, removing seams
+  between rows.
+- Released Linux panes frozen by a synchronized-output frame the program never
+  ended.
 
 ## [0.13.0] - 2026-11-22
 
