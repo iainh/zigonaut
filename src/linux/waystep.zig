@@ -1,7 +1,8 @@
 //! The frontend Zigonaut uses under WayStep: one window drawn with WayStep's
 //! toolkit, in the look of WayStep's own programs, with a row of tabs over
-//! the terminal shown. The terminals are the engine the GTK frontend drives
-//! (core.zig); this file is their host in place of gtk.c.
+//! the terminal shown once there are two. The terminals are the engine the
+//! GTK frontend drives (core.zig); this file is their host in place of
+//! gtk.c.
 //!
 //! gtk.c's main asks zws_wanted, then loads the settings and calls zws_run,
 //! and starts GTK only when that returns a negative value.
@@ -429,10 +430,9 @@ const App = struct {
         // Children get the terminal's type; this process never reads it.
         _ = c.setenv("TERM", "xterm-256color", 1);
         _ = c.setenv("COLORTERM", "truecolor", 1);
-        // The tabs and the page's frame around the terminal.
-        const probe = ui.tabs.content(&app.ui, .{ .w = 1000, .h = 1000 }, page_tabs);
-        const width = 1000 - probe.w + settings.columns * app.cell_w + 2 * settings.padding_x;
-        const height = 1000 - probe.h + settings.rows * app.cell_h + 2 * settings.padding_y;
+        // The window opens with one tab, so without the tabs.
+        const width = settings.columns * app.cell_w + 2 * settings.padding_x;
+        const height = settings.rows * app.cell_h + 2 * settings.padding_y;
         app.win = try app.disp.window(.{
             .ctx = app,
             .paint = paint,
@@ -752,8 +752,10 @@ const App = struct {
 
     // ---- laying out ----
 
-    /// Where the terminal is: in the well in the tabs' page.
+    /// Where the terminal is: the whole window with one tab, else in the
+    /// well in the tabs' page.
     fn terminalRect(app: *const App) Rect {
+        if (app.tabs.items.len <= 1) return .{ .x = 0, .y = 0, .w = app.win.width, .h = app.win.height };
         const r = ui.tabs.content(&app.ui, .{ .w = app.win.width, .h = app.win.height }, page_tabs);
         return .{ .x = r.x, .y = r.y, .w = @max(0, r.w), .h = @max(0, r.h) };
     }
@@ -776,9 +778,11 @@ const App = struct {
         if (!core.zgtk_render(pane.core)) std.log.warn("could not draw the terminal", .{});
     }
 
-    /// The tabs across the window, and the new tab button.
+    /// The tabs across the window, and the new tab button, when there is
+    /// more than one tab.
     fn tabBar(app: *App) void {
         const u = &app.ui;
+        if (app.tabs.items.len <= 1) return;
         // Out of memory, this pass goes without the tabs and the page's
         // frame; the next one draws them.
         const titles = u.arena.allocator().alloc([]const u8, app.tabs.items.len) catch return;
