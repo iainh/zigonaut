@@ -6,6 +6,7 @@
 //! gtk.c's main asks zws_wanted, then loads the settings and calls zws_run,
 //! and starts GTK only when that returns a negative value.
 //!
+//! Ctrl+Shift+N opens another window, in a process of its own.
 //! Ctrl+Shift+T opens a tab and Ctrl+Shift+W closes one; Ctrl+Page Down and
 //! Ctrl+Page Up change tabs, and Ctrl+1 to Ctrl+9 choose one. Ctrl+Shift+C
 //! and Ctrl+Insert copy, Ctrl+Shift+V and Shift+Insert paste, and selecting
@@ -160,18 +161,8 @@ const Pane = struct {
         _ = c.posix_spawn_file_actions_init(&actions);
         defer _ = c.posix_spawn_file_actions_destroy(&actions);
         for (0..3) |fd| _ = c.posix_spawn_file_actions_adddup2(&actions, slave, @intCast(fd));
-        var attributes: c.posix_spawnattr_t = undefined;
-        _ = c.posix_spawnattr_init(&attributes);
-        defer _ = c.posix_spawnattr_destroy(&attributes);
-        var signals: c.sigset_t = undefined;
-        _ = c.sigfillset(&signals);
-        _ = c.posix_spawnattr_setsigdefault(&attributes, &signals);
-        _ = c.sigemptyset(&signals);
-        _ = c.posix_spawnattr_setsigmask(&attributes, &signals);
-        _ = c.posix_spawnattr_setflags(&attributes, c.POSIX_SPAWN_SETSIGDEF | c.POSIX_SPAWN_SETSIGMASK);
         const argv = [_:null]?[*:0]const u8{ "zigonaut", "--pty-child", @ptrCast(&profile.shell), @ptrCast(&profile.directory), @ptrCast(&profile.command) };
-        const result = c.posix_spawn(&pane.child, "/proc/self/exe", &actions, &attributes, @ptrCast(&argv), c.environ);
-        if (result != 0) return error.SpawnFailed;
+        pane.child = try spawnSelf(&argv, &actions);
         _ = c.fcntl(pane.master, c.F_SETFL, c.O_NONBLOCK);
         pane.app.disp.watch(pane.master, pane, onIo);
         const pidfd: c_long = c.syscall(c.SYS_pidfd_open, pane.child, @as(c_int, 0));
@@ -312,7 +303,25 @@ const Pane = struct {
     }
 };
 
-/// Waits for the shell of a closed tab, so it does not linger as a zombie.
+/// Starts this program again with `argv`, with default signal handling and
+/// nothing blocked.
+fn spawnSelf(argv: [*:null]const ?[*:0]const u8, actions: ?*const c.posix_spawn_file_actions_t) !c.pid_t {
+    var attributes: c.posix_spawnattr_t = undefined;
+    _ = c.posix_spawnattr_init(&attributes);
+    defer _ = c.posix_spawnattr_destroy(&attributes);
+    var signals: c.sigset_t = undefined;
+    _ = c.sigfillset(&signals);
+    _ = c.posix_spawnattr_setsigdefault(&attributes, &signals);
+    _ = c.sigemptyset(&signals);
+    _ = c.posix_spawnattr_setsigmask(&attributes, &signals);
+    _ = c.posix_spawnattr_setflags(&attributes, c.POSIX_SPAWN_SETSIGDEF | c.POSIX_SPAWN_SETSIGMASK);
+    var child: c.pid_t = 0;
+    if (c.posix_spawn(&child, "/proc/self/exe", actions, &attributes, @ptrCast(argv), c.environ) != 0) return error.SpawnFailed;
+    return child;
+}
+
+/// Waits for the shell of a closed tab, or a window started with
+/// Ctrl+Shift+N, so it does not linger as a zombie.
 const Reaper = struct {
     disp: *client.Display,
     child: c.pid_t,
@@ -334,7 +343,7 @@ const Reaper = struct {
 };
 
 /// What an entry of the context menu does.
-const MenuAction = union(enum) { copy, paste, new_tab: usize, close_tab, select: usize, preferences };
+const MenuAction = union(enum) { copy, paste, new_window, new_tab: usize, close_tab, select: usize, preferences };
 const context_menu_id = Id.of("context-menu", 0);
 
 const App = struct {
@@ -584,8 +593,8 @@ const App = struct {
     // ---- the context menu ----
 
     /// Opens the context menu at (x, y), drawn by the toolkit over the
-    /// window: copy and paste, new tabs by profile, the open tabs with the
-    /// shown one checked, and Preferences.
+    /// window: copy and paste, a new window, new tabs by profile, the open
+    /// tabs with the shown one checked, and Preferences.
     fn openMenu(app: *App, x: i32, y: i32) void {
         const u = &app.ui;
         app.menu_actions.clearRetainingCapacity();
@@ -602,6 +611,7 @@ const App = struct {
             add(app, &labels, "Copy", .copy) catch break :blk false;
             add(app, &labels, "Paste", .paste) catch break :blk false;
             add(app, &labels, "", null) catch break :blk false;
+            add(app, &labels, "New Window", .new_window) catch break :blk false;
             add(app, &labels, "New Tab", .{ .new_tab = app.defaultProfile() }) catch break :blk false;
             const count: usize = @intCast(app.settings.profile_count);
             if (count > 1) for (0..count) |i| {
@@ -662,6 +672,7 @@ const App = struct {
         switch (app.menu_actions.items[ch.index]) {
             .copy => if (app.shown()) |pane| app.copy(pane),
             .paste => app.paste(),
+            .new_window => app.newWindow(),
             .new_tab => |i| app.newTab(i),
             .close_tab => app.closeTab(app.current),
             .select => |i| if (i < app.tabs.items.len) app.select(i),
@@ -704,6 +715,19 @@ const App = struct {
         pane.fit(app.terminalRect());
         app.win.setTitle(pane.name());
         app.win.redraw();
+    }
+
+    /// Ctrl+Shift+N and the context menu: another window. Each process
+    /// draws one window, so this starts another, which loads the settings
+    /// and opens the default profile's tab as this one did.
+    fn newWindow(app: *App) void {
+        const argv = [_:null]?[*:0]const u8{"zigonaut"};
+        const child = spawnSelf(&argv, null) catch |err| {
+            std.log.err("could not open a window: {t}", .{err});
+            return;
+        };
+        const pidfd: c_long = c.syscall(c.SYS_pidfd_open, child, @as(c_int, 0));
+        if (pidfd >= 0) Reaper.start(app.disp, child, @intCast(pidfd));
     }
 
     /// Closes tab `i`, and the window with its last tab.
@@ -825,6 +849,7 @@ const App = struct {
         const mods = app.modifiers();
         if (mods & (ctrl_bit | shift_bit) == ctrl_bit | shift_bit) switch (c.xkb_keysym_to_lower(sym)) {
             c.XKB_KEY_t => return app.newTab(app.defaultProfile()),
+            c.XKB_KEY_n => return app.newWindow(),
             c.XKB_KEY_w => return app.closeTab(app.current),
             c.XKB_KEY_c => return app.copy(pane),
             c.XKB_KEY_v => return app.paste(),
