@@ -371,6 +371,10 @@ const App = struct {
     tab_state: ui.tabs.State = .{},
     /// Fires when a held synchronized-output frame must be shown.
     synchronized_timer: i32 = -1,
+    /// A copied selection shows in swapped colours while this is set, as
+    /// on Windows, macOS, and in GTK; `copy_flash_timer` clears it.
+    copy_flash: bool = false,
+    copy_flash_timer: i32 = -1,
     /// While a frame is drawn: its canvas, clipped to the terminal, and
     /// where the grid starts.
     canvas: ?ui.Canvas = null,
@@ -445,6 +449,8 @@ const App = struct {
         app.win.setMinSize(160, 120);
         app.synchronized_timer = c.timerfd_create(c.CLOCK_MONOTONIC, c.TFD_NONBLOCK | c.TFD_CLOEXEC);
         if (app.synchronized_timer >= 0) app.disp.watch(app.synchronized_timer, app, onSynchronizedTimer);
+        app.copy_flash_timer = c.timerfd_create(c.CLOCK_MONOTONIC, c.TFD_NONBLOCK | c.TFD_CLOEXEC);
+        if (app.copy_flash_timer >= 0) app.disp.watch(app.copy_flash_timer, app, onCopyFlashTimer);
         // Host the terminals from here on.
         core.frontend = .{
             .write = hostWrite,
@@ -887,8 +893,22 @@ const App = struct {
         app.win.redraw();
     }
 
+    /// Every copy of a selection flashes it for 150 ms.
     fn copy(app: *App, pane: *Pane) void {
-        if (core.zgtk_copy(pane.core)) app.win.redraw();
+        if (!core.zgtk_copy(pane.core)) return;
+        if (app.copy_flash_timer >= 0) {
+            var spec: c.struct_itimerspec = std.mem.zeroes(c.struct_itimerspec);
+            spec.it_value.tv_nsec = 150 * std.time.ns_per_ms;
+            if (c.timerfd_settime(app.copy_flash_timer, 0, &spec, null) == 0) app.copy_flash = true;
+        }
+        app.win.redraw();
+    }
+
+    fn onCopyFlashTimer(ctx: *anyopaque, fd: i32) void {
+        const app: *App = @ptrCast(@alignCast(ctx));
+        client.drain(fd);
+        app.copy_flash = false;
+        app.win.redraw();
     }
 
     /// Pastes the clipboard's text into the terminal shown.
@@ -956,7 +976,7 @@ const App = struct {
                     // neither leaves a highlighted cell nor replaces the
                     // clipboard.
                     if (app.selection_moved or app.selection_unit != select_cell) {
-                        _ = core.zgtk_copy(pane.core);
+                        app.copy(pane);
                     } else core.zgtk_select_clear(pane.core);
                     app.win.redraw();
                 }
@@ -1173,13 +1193,18 @@ fn drawCell(host: ?*anyopaque, x: u16, y: u16, columns: u8, text: [*]const u8, l
     const r = cellRect(pane, x, y, columns);
     // Glyphs stay inside their cells, as in GTK.
     const cv = (app.canvas orelse return).within(r);
+    // A copied selection briefly swaps its colours.
+    const flash = flags & 32 != 0 and app.copy_flash;
     var behind = background;
-    if (flags & (32 | 256 | 128) != 0) {
+    if (flash) {
+        behind = foreground;
+        cv.fill(r, rgb(behind));
+    } else if (flags & (32 | 256 | 128) != 0) {
         behind = if (flags & 32 != 0) 0x365880 else if (flags & 256 != 0) 0xc8a15a else 0x625022;
         cv.fill(r, rgb(behind));
     }
     if (length > 0) {
-        var colour = rgb(if (flags & 256 != 0 and flags & 32 == 0) 0x141414 else foreground);
+        var colour = rgb(if (flash) background else if (flags & 256 != 0 and flags & 32 == 0) 0x141414 else foreground);
         if (flags & 16 != 0) colour = ui.Color.mix(rgb(behind), colour, 1, 2);
         // On the terminal font's baseline, whichever font has the glyph.
         if (!drawPseudographics(cv, r, text[0..length], colour)) {
