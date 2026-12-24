@@ -15,8 +15,8 @@
         // wstk, the WayStep Toolkit, for the Linux frontend used under
         // WayStep. Only -Dwaystep builds fetch it.
         .wstk = .{
-            .url = "git+https://github.com/iainh/wstk?ref=v0.4.0#57be0f0d527434288cb9f5386d8bc5e4c0fb7ab4",
-            .hash = "wstk-0.4.0--GnrrYfEFwBRmDCsqC2bVxLV0lSp4EYrlMaX_xmKfGA_",
+            .url = "git+https://github.com/iainh/wstk?ref=v0.7.3#2ede20e4a1c551c4c78372e79a6276fe2ec66bdb",
+            .hash = "wstk-0.7.3--GnrrerhGAB6OSBebEI1BgrkZl1ADafir0WFNVwYMR_4",
             .lazy = true,
         },
     },

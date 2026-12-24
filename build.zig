@@ -612,57 +612,23 @@ fn configureWindowsHeaders(module: *std.Build.Module) void {
     headers.addIncludePath(module.owner.path("src/windows"));
 }
 
-/// wstk, the WayStep Toolkit, and the Wayland client protocols it needs,
-/// for src/linux/waystep.zig, as WayStep's own programs build them.
+/// wstk, the WayStep Toolkit, for src/linux/waystep.zig, as WayStep's own
+/// programs build it. Of its image decoders the frontend needs none, and
+/// it links only the default, PNG.
 fn addWaystepFrontend(b: *std.Build, module: *std.Build.Module) void {
     const target = module.resolved_target.?;
     const optimize = module.optimize.?;
     const wstk = b.lazyDependency("wstk", .{ .target = target, .optimize = optimize }) orelse return;
-    const libs = [_][]const u8{
-        "wayland-client", "xkbcommon", "freetype2",   "fontconfig", "libpng", "libjpeg",
-        // The toolkit's image decoders (render/raster/codec.c).
-        "libtiff-4",      "libwebp",   "librsvg-2.0",
-    };
-    const protocols_dir = std.mem.trimEnd(u8, b.run(&.{ "pkg-config", "--variable=pkgdatadir", "wayland-protocols" }), "\n");
-    const headers = b.addWriteFiles();
-    const protocols = [_]struct { []const u8, []const u8 }{
-        .{ "stable/xdg-shell/xdg-shell.xml", "xdg-shell" },
-        .{ "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml", "xdg-decoration-unstable-v1" },
-        .{ "stable/viewporter/viewporter.xml", "viewporter" },
-        .{ "staging/fractional-scale/fractional-scale-v1.xml", "fractional-scale-v1" },
-        .{ "staging/cursor-shape/cursor-shape-v1.xml", "cursor-shape-v1" },
-        .{ "staging/xdg-activation/xdg-activation-v1.xml", "xdg-activation-v1" },
-        // cursor-shape's glue code refers to the tablet tool interface.
-        .{ "stable/tablet/tablet-v2.xml", "tablet-v2" },
-    };
-    for (protocols) |protocol| {
-        const xml: std.Build.LazyPath = .{ .cwd_relative = b.pathJoin(&.{ protocols_dir, protocol[0] }) };
-        const header = b.addSystemCommand(&.{ "wayland-scanner", "client-header" });
-        header.addFileArg(xml);
-        const name = b.fmt("{s}-client-protocol.h", .{protocol[1]});
-        _ = headers.addCopyFile(header.addOutputFileArg(name), name);
-        const code = b.addSystemCommand(&.{ "wayland-scanner", "private-code" });
-        code.addFileArg(xml);
-        module.addCSourceFile(.{ .file = code.addOutputFileArg(b.fmt("{s}-protocol.c", .{protocol[1]})) });
-    }
+    const wstk_build = b.lazyImport(@This(), "wstk") orelse return;
     const translate = b.addTranslateC(.{
         .root_source_file = b.path("src/linux/waystep-c.h"),
         .target = target,
         .optimize = optimize,
     });
-    translate.addIncludePath(headers.getDirectory());
-    translate.addIncludePath(wstk.path("src"));
-    for (libs) |lib| translate.linkSystemLibrary(lib, .{});
+    wstk_build.addIncludes(wstk, translate);
     const c = translate.createModule();
-    const toolkit = b.createModule(.{
-        .root_source_file = wstk.path("src/wstk.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{.{ .name = "c", .module = c }},
-    });
-    for (libs) |lib| toolkit.linkSystemLibrary(lib, .{});
-    toolkit.addCSourceFile(.{ .file = wstk.path("src/render/raster/codec.c") });
+    const toolkit = wstk.module("wstk");
+    toolkit.addImport("c", c);
     module.addImport("toolkit", toolkit);
     module.addImport("waystep-c", c);
     module.addCMacro("ZIGONAUT_WAYSTEP", "1");
